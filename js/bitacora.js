@@ -838,7 +838,7 @@ B.local = {
   /* ---------------------------------------------------------- API equivalente al servidor */
   async llamar(ruta, b) {
     b = b || {};
-    if (ruta === "info") return { ok: true, proyecto: "24RU1", version: "4.20", enRed: false, urls: [], demo: this.sub === "datos_demo", local: true };
+    if (ruta === "info") return { ok: true, proyecto: "24RU1", version: "4.21", enRed: false, urls: [], demo: this.sub === "datos_demo", local: true };
     if (ruta === "login") return this.login(b);
     if (ruta === "imagenes") { const im = (await this.leer("imagenes")) || {}; return { ok: true, membrete: im.membrete || "", pie: im.pie || "", ofIzq: im.ofIzq || "", ofDer: im.ofDer || "", ofPie: im.ofPie || "", ver: im.ver || "" }; }
     if (!this.sesion) this.sesion = this.leeSesion();
@@ -10582,13 +10582,30 @@ B.nube = {
   // celular: el paquete mas reciente que este completo (null si no hay)
   async buscarPaquete() { const n = this.cfg(); if (!n || !n.hoja) return null; return (await this.paquetes(n)).find(p => p.completo) || null; },      // sin datos: usar datos(p)
   paqueteVisto(id) { try { if (id) localStorage.setItem("b_paq_nube", id); return localStorage.getItem("b_paq_nube") || ""; } catch (e) { return ""; } },
+  /* sincronizacion automatica del servidor (v4.21): Edge sin ventana que lee las capturas cada 3 min y manda el paquete cada 10.
+     Si esta activa (en esta PC o en otra con la misma carpeta de datos), las PCs con la app abierta ya no lo hacen. */
+  srvSync() { const s = B.estado && B.estado.servidor && B.estado.servidor.sync; return s && /^(activa|iniciando|otra PC)$/.test(s.estado) ? s : null; },
+  srvSyncHtml(adm) {
+    const s = (B.estado && B.estado.servidor && B.estado.servidor.sync) || { estado: "inactiva" }, n = B.estado.config.nube || {}, inf = s.info || {}, rec = inf.rec || {}, paq = inf.paq || {};
+    const apagada = n.auto === false, act = this.srvSync();
+    const est = act ? (s.estado === "otra PC" ? "Activa en la PC <b>" + U.esc(s.equipo || "") + "</b> (comparte esta carpeta de datos)" : s.estado === "iniciando" ? "Iniciando…" : "Activa en esta PC")
+      : apagada ? "Apagada por el administrador" : s.estado === "sin Edge" ? "No se encontró Microsoft Edge en esta PC" : "Inactiva";
+    const fh = x => x ? U.fh(String(x).slice(0, 16)) : "";
+    let h = `<div class="aviso ${act ? "v" : "a"}" style="margin:0 0 10px">${B.ico(act ? "ok" : "info")}<div><b>Sincronización automática del servidor:</b> ${est}.
+      ${act ? `<br><span class="peque">Mientras el servidor esté encendido, revisa la hoja cada 3 minutos, aplica las capturas de los celulares y les manda los datos nuevos cada 10 minutos (solo si algo cambió). No hace falta tener la bitácora abierta.</span>` : ""}
+      ${rec.fh ? `<br><span class="peque">Última revisión: ${fh(rec.fh)}${rec.ultFh ? " · últimas capturas recibidas: " + fh(rec.ultFh) + " (" + (rec.ultN || 0) + " de " + U.esc((rec.ultDe || []).join(", ")) + ")" : ""}.</span>` : ""}
+      ${paq.fh ? `<br><span class="peque">Último paquete enviado: ${fh(paq.fh)} (${paq.kb || "?"} KB).</span>` : paq.rev ? `<br><span class="peque">Paquete revisado ${fh(paq.rev)}: sin cambios.</span>` : ""}
+      ${rec.error ? `<br><span class="peque" style="color:var(--rojo)">Falla al recibir: ${U.esc(rec.error)}</span>` : ""}${paq.error ? `<br><span class="peque" style="color:var(--rojo)">Falla al mandar el paquete: ${U.esc(paq.error)}</span>` : ""}
+      ${adm && this.cfg() && this.cfg().hoja ? `<br><label class="peque" style="display:inline-flex;gap:6px;align-items:center;cursor:pointer;margin-top:6px"><input type="checkbox" id="srvSync" ${apagada ? "" : "checked"} style="width:18px;height:18px"> Sincronizar solo con el servidor encendido (administrador)</label>` : ""}</div></div>`;
+    return h;
+  },
   minutos() { let m = 2; try { m = +localStorage.getItem("b_nube_min") || 2; } catch (e) { } return Math.min(60, Math.max(1, m)); },
   // revision automatica de la PC: se reprograma al cambiar los minutos
   programar() { clearTimeout(this.reloj); this.reloj = setTimeout(async () => { await this.auto(); this.programar(); }, this.minutos() * 60000); },
   autoOn() { try { return localStorage.getItem("b_nube_auto") === "1"; } catch (e) { return false; } },
   // PC con la casilla marcada: revisa sola cada tantos minutos (solo supervisores)
   async auto() {
-    if (B.modoMovil || !B.usuario || !B.dom.esSup() || !this.cfg() || !this.autoOn() || !this.segura() || this.ocupado) return;
+    if (B.modoMovil || !B.usuario || !B.dom.esSup() || !this.cfg() || !this.autoOn() || !this.segura() || this.ocupado || this.srvSync()) return;
     try {
       const bien = (await this.recibir()).filter(x => x.r), n = bien.reduce((s, x) => s + x.r.ok, 0);
       if (bien.length) {
@@ -10599,13 +10616,16 @@ B.nube = {
   },
   /* ---------- PC: envio automatico del paquete a los celulares. Cada tantos minutos arma el paquete y lo manda SOLO si
      algo cambio desde el ultimo envio (huella SHA-256 del contenido, sin las fechas de generacion). */
-  async huella(texto) { const o = JSON.parse(texto); delete o._generado; if (o._paquete) delete o._paquete.generado; return Array.from(await B.cod.hash(JSON.stringify(o))).map(b => b.toString(16).padStart(2, "0")).join(""); },
+  async huella(texto) {
+    const o = JSON.parse(texto); delete o._generado; if (o._paquete) delete o._paquete.generado;
+    if (Array.isArray(o.usuarios)) o.usuarios = o.usuarios.map(u => { const c = Object.assign({}, u); delete c.ultimo; return c; });
+    return Array.from(await B.cod.hash(JSON.stringify(o))).map(b => b.toString(16).padStart(2, "0")).join(""); },
   paqMin() { let m = 30; try { m = +localStorage.getItem("b_paq_min") || 30; } catch (e) { } return Math.min(240, Math.max(10, m)); },
   paqAutoOn() { try { return localStorage.getItem("b_paq_auto") === "1"; } catch (e) { return false; } },
   paqUlt() { try { return localStorage.getItem("b_paq_ult") || ""; } catch (e) { return ""; } },
   programarPaq() { clearTimeout(this.relojPaq); this.relojPaq = setTimeout(async () => { await this.autoPaq(); this.programarPaq(); }, this.paqMin() * 60000); },
   async autoPaq() {
-    if (B.modoMovil || B.modoLocal || !B.usuario || !B.dom.esSup() || !this.paqAutoOn() || !this.segura() || this.ocupadoPaq) return;
+    if (B.modoMovil || B.modoLocal || !B.usuario || !B.dom.esSup() || !this.paqAutoOn() || !this.segura() || this.ocupadoPaq || this.srvSync()) return;
     const n = this.cfg(); if (!n || !n.hoja) return;
     this.ocupadoPaq = true;
     try {
@@ -10767,9 +10787,10 @@ V.celular = {
     return `<div class="tarjeta" data-tour="cel-nube">${cab("subir", "a", "Envío por internet (hoja de Google)", n ? "Activo: los celulares mandan sus capturas cifradas a la hoja de Google y esta PC las recoge, sin WhatsApp." : "Opcional: que los celulares manden sus capturas por internet, sin WhatsApp. Lo configura el administrador una sola vez.")}
       ${!seg ? `<div class="aviso a">${B.ico("info")}<div>En este equipo la bitácora está abierta por la red. El envío por internet solo funciona en la PC donde está instalada (dirección <b>localhost</b>).</div></div>` : ""}
       ${n && seg && B.nube.verScript && B.nube.verScript < 4 ? `<div class="aviso a">${B.ico("alerta")}<div><b>Actualiza el código de Apps Script de la hoja</b> (lo hace el administrador): la versión que tiene la hoja borraba partes de los paquetes mientras llegaban y por eso los celulares no los recibían completos. Pasos: Configuración (administrador) → <b>Copiar el código para Apps Script</b> → en Apps Script borra lo que haya, pega, guarda y ejecuta la función <b>instalar</b>. No hace falta volver a implementar.</div></div>` : ""}
+      ${n && (sup || adm) ? B.nube.srvSyncHtml(adm) : ""}
       ${n && sup && seg ? `<div class="fila" style="align-items:center;gap:10px"><button class="btn verde" id="nubeRec">${B.ico("descargar")} Recibir capturas por internet</button>
-          <label class="peque" style="display:flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" id="nubeAuto" ${B.nube.autoOn() ? "checked" : ""} style="width:18px;height:18px"> Revisar sola cada</label>
-          <select class="inp" id="nubeMin" style="width:auto;min-height:0;padding:4px 8px">${[1, 2, 3, 5, 10, 15, 30, 60].map(m => `<option value="${m}" ${B.nube.minutos() === m ? "selected" : ""}>${m}</option>`).join("")}</select><span class="peque">minuto(s) mientras la bitácora esté abierta en esta PC</span></div>
+          ${B.nube.srvSync() ? "" : `<label class="peque" style="display:flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" id="nubeAuto" ${B.nube.autoOn() ? "checked" : ""} style="width:18px;height:18px"> Revisar sola cada</label>
+          <select class="inp" id="nubeMin" style="width:auto;min-height:0;padding:4px 8px">${[1, 2, 3, 5, 10, 15, 30, 60].map(m => `<option value="${m}" ${B.nube.minutos() === m ? "selected" : ""}>${m}</option>`).join("")}</select><span class="peque">minuto(s) mientras la bitácora esté abierta en esta PC</span>`}</div>
         <p class="muted peque" style="margin:8px 0 0">${ul ? "Última revisión: " + U.fh(ul.fh) + " (" + ul.n + " envío(s) recibidos" + (ul.porHoja ? ", leídos de la hoja" : "") + ")." : "Aún no se ha revisado en esta sesión."}${B.nube.error ? ` <span style="color:var(--rojo)">Última falla: ${U.esc(B.nube.error)}</span>` : ""}
           · <a href="#" id="nubeTodo">Volver a traer todo lo de los últimos 15 días</a> (lo ya recibido se ignora).</p>
         <p class="muted peque" style="margin:6px 0 0">Si nada de esto conecta: abre la hoja de Google, selecciona las filas de los envíos, cópialas (Ctrl+C) y usa <b>«Pegar del portapapeles»</b> arriba.</p><div id="nubeRes"></div>` : ""}
@@ -10795,6 +10816,12 @@ V.celular = {
     const recibir = async (todos, b) => { b.disabled = true; try { muestra(await B.nube.recibir(todos)); } catch (e) { const caja = $("#nubeRes"); if (caja) caja.innerHTML = this.errHtml("Recibir por internet", e.message); } b.disabled = false; };
     if ($("#nubeRec")) $("#nubeRec").onclick = e => recibir(false, e.currentTarget);
     if ($("#nubeTodo")) $("#nubeTodo").onclick = e => { e.preventDefault(); recibir(true, $("#nubeRec")); };
+    if ($("#srvSync")) $("#srvSync").onchange = async e => {
+      const on = e.target.checked; e.target.disabled = true;
+      try { await B.api.llamar("op", { col: "intercambio", accion: "syncAuto", datos: { auto: on } }); await B.api.recargar(); ui.toast(on ? "Sincronización automática encendida: el servidor la inicia en menos de 1 minuto." : "Sincronización automática apagada.", "ok", 7000); }
+      catch (x) { ui.error(x); }
+      re();
+    };
     if ($("#nubeAuto")) $("#nubeAuto").onchange = e => { try { localStorage.setItem("b_nube_auto", e.target.checked ? "1" : "0"); } catch (x) { } if (e.target.checked) B.nube.auto(); };
     if ($("#nubeMin")) $("#nubeMin").onchange = e => { try { localStorage.setItem("b_nube_min", e.target.value); } catch (x) { } B.nube.programar(); ui.toast("Revisará cada " + B.nube.minutos() + " minuto(s).", "ok", 4000); };
     const guardar = async (d, msg) => { await B.api.llamar("op", { col: "intercambio", accion: "nube", datos: d }); await B.api.recargar(); if (msg) ui.toast(msg, "ok", 10000); re(); };
@@ -10886,9 +10913,9 @@ V.celular = {
       </div>
       <div class="tarjeta c6" data-tour="cel-paquete">${cab("subir", "d", "Paquete de datos para los celulares", "Lleva al celular el personal, las asignaciones, pendientes, espacios, vigilancias, la hoja de asignación y las tarjetas Líderes en Campo.")}
         ${sup && B.nube.cfg() && B.nube.cfg().hoja && B.nube.segura() ? `<button class="btn verde bloque" id="celPaqNube" style="margin-bottom:8px">${B.ico("subir")} Enviar paquete a los celulares por internet</button><div id="celPaqNubeRes"></div>
-          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:0 0 4px"><label class="peque" style="display:flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" id="paqAuto" ${B.nube.paqAutoOn() ? "checked" : ""} style="width:18px;height:18px"> Mandarlo solo cada</label>
+          ${B.nube.srvSync() ? `<p class="peque muted" style="margin:0 0 10px">El servidor lo manda solo cada 10 minutos si algo cambió (sincronización automática).</p>` : `<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:0 0 4px"><label class="peque" style="display:flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" id="paqAuto" ${B.nube.paqAutoOn() ? "checked" : ""} style="width:18px;height:18px"> Mandarlo solo cada</label>
             <select class="inp" id="paqMin" style="width:auto;min-height:0;padding:4px 8px">${[10, 15, 30, 60, 120, 240].map(m => `<option value="${m}" ${B.nube.paqMin() === m ? "selected" : ""}>${m}</option>`).join("")}</select><span class="peque">minutos, solo si algo cambió (mientras la bitácora esté abierta en esta PC)</span></div>
-          <p class="peque muted" style="margin:0 0 10px" id="paqAutoEst">${U.esc(B.nube.paqEstado || (B.nube.paqUlt() ? "Último envío por internet: " + U.fh(B.nube.paqUlt()) + "." : ""))}</p>
+          <p class="peque muted" style="margin:0 0 10px" id="paqAutoEst">${U.esc(B.nube.paqEstado || (B.nube.paqUlt() ? "Último envío por internet: " + U.fh(B.nube.paqUlt()) + "." : ""))}</p>`}
           <p class="peque muted" style="margin:0 0 10px">Por internet van <b>todas las semanas</b> de Líderes en Campo (E+1, tendencias y verificaciones incluidas). Actívalo en <b>una sola PC</b>.</p>` : ""}
         ${sup ? `<button class="btn dorado bloque" id="celPaq">${B.ico("descargar")} Generar paquete para celulares</button>
           ${B.dom.esAdmin() ? `<button class="btn sec bloque" id="celPaqC" style="margin-top:8px" title="Todas las semanas de tarjetas, para consultar todo y hacer respaldos de emergencia desde el celular">${B.ico("descargar")} Paquete completo para el administrador</button>` : ""}
@@ -11185,7 +11212,7 @@ B.vistas = B.vistas || {};
 B.app = {
   trabajo: null,
   ruta: "inicio",
-  info: {}, VERSION: "4.20", servidorViejo: false,
+  info: {}, VERSION: "4.21", servidorViejo: false,
 
   async iniciar() {
     if (B.modoLocal) return this.iniciarLocal();
@@ -11372,7 +11399,7 @@ B.app = {
           <div class="marca"><div class="marca-logo">24RU1</div><div><b>Bitácora S.I.</b><span>${U.esc(B.t.periodo())}${B.estado.servidor.demo ? " · DEMO" : ""}</span></div></div>
           <nav class="nav">${enlaces.map(([g, ls]) => `<div class="nav-grupo">${g}</div>` + ls.map(([r, t, i]) =>
             `<a href="#/${r}" data-r="${r}" data-tour="nav-${r}">${B.ico(i)}<span>${t}</span>${r === "celular" ? '<span class="contador oculto" id="cntCel"></span>' : ""}${r === "monitoreo" ? '<span class="contador oculto" id="cntMon"></span>' : ""}${r === "tarjetas" ? '<span class="contador oculto" id="cntTarj"></span>' : ""}${r === "procedimientos" ? '<span class="contador oculto" id="cntProc"></span>' : ""}${r === "pendientes" ? '<span class="contador oculto" id="cntPend"></span>' : ""}</a>`).join("")).join("")}</nav>
-          <div class="lateral-pie">${sup ? (u.admin ? "Administrador" : "Supervisor") : u.esp ? "Técnico especializado" : "Técnico"} · ${U.esc(u.ini)}<br>${B.modoMovil ? "Datos guardados en este celular" : "Datos guardados en la PC servidor"} · v${U.esc((this.info && this.info.version) || "4.20")}</div>
+          <div class="lateral-pie">${sup ? (u.admin ? "Administrador" : "Supervisor") : u.esp ? "Técnico especializado" : "Técnico"} · ${U.esc(u.ini)}<br>${B.modoMovil ? "Datos guardados en este celular" : "Datos guardados en la PC servidor"} · v${U.esc((this.info && this.info.version) || "4.21")}</div>
         </aside>
         <div class="principal">
           <header class="barra">
