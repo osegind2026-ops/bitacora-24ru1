@@ -1,6 +1,6 @@
-// Bitacora 24RU1 para celular (version 4.21). La aplicacion se sirve desde la copia guardada en el telefono.
-const CACHE = "b24-4.21-202611150114";
-const ESENCIAL = ["./", "css/app.css?v=202611150114", "js/bitacora.js?v=202611150114", "fonts/montserrat-latin-400-normal.woff2", "fonts/montserrat-latin-500-normal.woff2", "fonts/montserrat-latin-600-normal.woff2", "fonts/montserrat-latin-700-normal.woff2", "img/bitacora.ico", "img/icono-192.png", "img/membrete.png", "manifest.webmanifest"];
+// Bitacora 24RU1 para celular (version 4.22). La aplicacion se sirve desde la copia guardada en el telefono.
+const CACHE = "b24-4.22-202611260732";
+const ESENCIAL = ["./", "css/app.css?v=202611260732", "js/bitacora.js?v=202611260732", "fonts/montserrat-latin-400-normal.woff2", "fonts/montserrat-latin-500-normal.woff2", "fonts/montserrat-latin-600-normal.woff2", "fonts/montserrat-latin-700-normal.woff2", "img/bitacora.ico", "img/icono-192.png", "img/membrete.png", "manifest.webmanifest"];
 const RESTO = ["ayuda/Guia_Rapida_Tecnicos.pdf", "img/e1_interior.jpg", "img/e1_portada.jpg", "img/hojaCfe.png", "img/hojaEscudo.png", "img/hojaPlanta.png", "img/ico1.png", "img/ico2.png", "img/ico3.png", "img/icono-512.png", "img/icono-adaptable-512.png", "img/icono-apple-180.png", "img/ofDer.png", "img/ofIzq.png", "img/ofPie.png", "img/pie.png"];
 self.addEventListener("install", e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(ESENCIAL)).then(() => self.skipWaiting())));
 self.addEventListener("activate", e => e.waitUntil(
@@ -15,3 +15,30 @@ self.addEventListener("fetch", e => {
     return resp;
   }).catch(() => c.match("./")))));
 });
+
+const B24DB = () => new Promise((ok, mal) => { const r = indexedDB.open("bitacora24ru1_movil", 1); r.onupgradeneeded = () => r.result.createObjectStore("fs"); r.onsuccess = () => ok(r.result); r.onerror = () => mal(r.error); });
+const b24Get = (db, k) => new Promise((ok, mal) => { const q = db.transaction("fs").objectStore("fs").get(k); q.onsuccess = () => ok(q.result); q.onerror = () => mal(q.error); });
+const b24Put = (db, k, v) => new Promise((ok, mal) => { const t = db.transaction("fs", "readwrite"); t.objectStore("fs").put(v, k); t.oncomplete = () => ok(); t.onerror = () => mal(t.error); });
+const b24Leer = async (db, n) => { const t = await b24Get(db, "datos/" + n + ".json"); return t ? JSON.parse(t) : null; };
+const b24Sha = async s => new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)));
+const b24B64 = u => { let s = ""; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); };
+async function b24EnviarFondo() {
+  const db = await B24DB(), cfg = (await b24Leer(db, "config")) || {}, n = cfg.nube;
+  if (!n || !n.url || !n.clave) return;
+  const env = new Set((await b24Leer(db, "enviadosNube")) || []), ops = ((await b24Leer(db, "pendientes")) || []).filter(o => o && o.uid && !env.has(o.uid));
+  if (!ops.length) return;
+  const ahora = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16), ini = String(ops[ops.length - 1].ini || "").toUpperCase();
+  let u = new TextEncoder().encode(JSON.stringify({ tipo: "b24-capturas", version: "sw", generado: ahora, ini, nombre: "", ops, auto: true, fondo: true }));
+  const z = typeof CompressionStream === "function";
+  if (z) u = new Uint8Array(await new Response(new Blob([u]).stream().pipeThrough(new CompressionStream("deflate"))).arrayBuffer());
+  const iv = crypto.getRandomValues(new Uint8Array(12)), llave = await crypto.subtle.importKey("raw", await b24Sha("b24-cifra|" + n.clave), "AES-GCM", false, ["encrypt"]);
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, llave, u)), todo = new Uint8Array(13 + ct.length);
+  todo[0] = z ? 1 : 0; todo.set(iv, 1); todo.set(ct, 13);
+  const tok = [...await b24Sha("b24-token|" + n.clave)].map(b => b.toString(16).padStart(2, "0")).join(""), id = "env-" + ini.replace(/[^A-Z0-9]/g, "") + "-" + Date.now().toString(36);
+  await fetch(n.url, { method: "POST", mode: "no-cors", body: JSON.stringify({ t: tok, id, n: ops.length, d: "B24X1:" + b24B64(todo) }) });
+  const v = await (await fetch(n.url + "?" + new URLSearchParams({ t: tok, accion: "ver", id }), { cache: "no-store" })).json();
+  if (!v || !v.existe) throw new Error("no se confirmo el envio");
+  const e2 = new Set((await b24Leer(db, "enviadosNube")) || []); ops.forEach(o => e2.add(o.uid));
+  await b24Put(db, "datos/enviadosNube.json", JSON.stringify([...e2].slice(-3000)));
+}
+self.addEventListener("sync", e => { if (e.tag === "b24-capturas") e.waitUntil(b24EnviarFondo()); });

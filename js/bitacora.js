@@ -398,6 +398,14 @@ B.dom = {
   },
   // El POZO SECO es un solo espacio confinado, pero se monitorea y se registra por ELEVACION
   ecPorElev(e) { return !!(B.ecLista && B.ecLista.esPozo(e.esp)); },
+  // niveles del pozo seco que se precargan al capturar (Configuracion: ecElevU1 / ecElevU2, separados por coma)
+  ELEV_POZO: "18.70, 22.19, 25.40, 30.00, 32.00, 35.00, 38.78",
+  ecElevLista(e) {
+    const cf = (B.estado && B.estado.config) || {}, k = "ecElev" + (this.ecUni(e) === "U2" ? "U2" : "U1");
+    const txt = cf[k] != null && String(cf[k]).trim() !== "" ? String(cf[k]) : this.ELEV_POZO, m = new Map();
+    for (const v of txt.split(/[,;\n]+/).map(x => x.trim()).filter(Boolean)) { const n = parseFloat(v), c = isFinite(n) && /^[\d.\s]+$/.test(v) ? n.toFixed(2) : U.norm(v); if (!m.has(c)) m.set(c, v); }
+    return [...m.values()];
+  },
   ecElevs(e) {
     if (!this.ecPorElev(e)) return [];
     const m = new Map(); for (const x of this.ecMons(e)) { const v = String(x.elev || "").trim(); if (!m.has(U.norm(v))) m.set(U.norm(v), v); }
@@ -838,7 +846,7 @@ B.local = {
   /* ---------------------------------------------------------- API equivalente al servidor */
   async llamar(ruta, b) {
     b = b || {};
-    if (ruta === "info") return { ok: true, proyecto: "24RU1", version: "4.21", enRed: false, urls: [], demo: this.sub === "datos_demo", local: true };
+    if (ruta === "info") return { ok: true, proyecto: "24RU1", version: "4.22", enRed: false, urls: [], demo: this.sub === "datos_demo", local: true };
     if (ruta === "login") return this.login(b);
     if (ruta === "imagenes") { const im = (await this.leer("imagenes")) || {}; return { ok: true, membrete: im.membrete || "", pie: im.pie || "", ofIzq: im.ofIzq || "", ofDer: im.ofDer || "", ofPie: im.ofPie || "", ver: im.ver || "" }; }
     if (!this.sesion) this.sesion = this.leeSesion();
@@ -885,6 +893,7 @@ B.local = {
         const P = (await this.leer("pendientes")) || [], datos = JSON.parse(JSON.stringify(b)); delete datos.accion; delete datos.como;
         P.push({ uid: B.inter.uid(), t: U.ahoraISO(), ini: s.ini, col: "tarjetas", accion: acc, datos, refs: {} });
         await this.escribir("pendientes", P);
+        if (B.nube && B.nube.programarEnvio) B.nube.programarEnvio();
       }
       return Object.assign({ ok: true }, r);
     };
@@ -1056,6 +1065,7 @@ B.local = {
       const P = (await this.leer("pendientes")) || [];
       P.push({ uid: B.inter.uid(), t: U.ahoraISO(), ini: s2.ini, col: b.col, accion: b.accion, datos: JSON.parse(JSON.stringify(d)), refs });
       await this.escribir("pendientes", P);
+      if (B.nube && B.nube.programarEnvio) B.nube.programarEnvio();
     }
     return r;
   },
@@ -2929,13 +2939,14 @@ V.actividades = {
     const r = await ui.modal({ titulo: "Actividad por asignar · ID " + a.id, icono: "editar", ancho: true,
       html: `<div class="campo"><label>Actividad</label><textarea class="inp" id="elTxt" rows="3">${U.esc(a.txt)}</textarea></div>
         <div class="campo"><label>Comentario o nota (opcional)</label><input class="inp" id="elCom" value="${U.esc(a.com || "")}" placeholder="Sale junto a la actividad en la hoja de asignación y en el reporte"></div>
+        ${this.botonComentarios(a, "elComs", true)}
         <div class="campo"><label>Unidad (hoja de asignación)</label>${ui.seg("elUni", ["General", "Unidad 1", "Unidad 2"], { "": "General", U1: "Unidad 1", U2: "Unidad 2" }[a.uni || ""])}</div>
         <div style="display:flex;flex-direction:column;gap:5px;margin:8px 0">
           <label class="chip-ali" style="margin:0"><input type="checkbox" id="elRep" ${a.rep ? "checked" : ""}><span>Mostrar en el <b>reporte del turno</b> como actividad PENDIENTE</span></label>
           <label class="chip-ali" style="margin:0"><input type="checkbox" id="elRecu" ${esRecu ? "checked" : ""}><span>Actividad <b>recurrente</b> (aparece en cada turno en la hoja y por asignar hasta desactivarla)</span></label>
         </div>
         <p class="muted peque" style="margin:8px 0 0">En la hoja de asignación y por asignar siempre aparece mientras esté activa. En el reporte del turno solo si marcas la casilla de reporte.</p>`,
-      alAbrir: v => ui.activarSeg(v),
+      alAbrir: v => { ui.activarSeg(v); this.enlazarComentarios(v, a.id, "elComs"); },
       botones: [{ t: "Cancelar", c: "sec", v: null }, { t: "Guardar", c: "verde", v: v => ({ txt: v.querySelector("#elTxt").value.trim(), com: v.querySelector("#elCom").value.trim(), rep: v.querySelector("#elRep").checked,
         recurrente: v.querySelector("#elRecu").checked,
         uni: { General: "", "Unidad 1": "U1", "Unidad 2": "U2" }[ui.segValor(v.querySelector('[data-seg="elUni"]'))] }) }] });
@@ -2946,6 +2957,20 @@ V.actividades = {
       if (r.com !== (a.com || "")) await B.api.op("actividades", "comentario", { id: a.id, tipo: "com", texto: r.com });
       if (r.recurrente !== esRecu) await B.api.op("actividades", "recurrente", { id: a.id, activo: r.recurrente });
     }, "Actividad actualizada.");
+  },
+  /* Boton de comentarios dentro de la ventana Editar: abre la ventana de comentarios encima (ver, agregar, corregir o eliminar)
+     sin perder lo que se esta editando; al cerrarla se actualiza el conteo. */
+  botonComentarios(a, id, avance) {
+    const n = B.dom.comentarios(a).length;
+    return `<div class="campo"><label>Comentarios${avance ? " de avance" : ""}</label><button type="button" class="btn chico sec" id="${id}" style="align-self:flex-start">${B.ico("editar")} <span>${n ? "Comentarios (" + n + "): ver, agregar, corregir o eliminar" : "Agregar o ver comentarios"}</span></button></div>`;
+  },
+  enlazarComentarios(v, actId, id) {
+    const b = v.querySelector("#" + id); if (!b) return;
+    b.onclick = async () => {
+      await this.comentarios(actId);
+      const a = B.dom.todas().find(x => x.id === actId), n = a ? B.dom.comentarios(a).length : 0, s = b.querySelector("span");
+      if (s) s.textContent = n ? "Comentarios (" + n + "): ver, agregar, corregir o eliminar" : "Agregar o ver comentarios";
+    };
   },
   /* Comentarios de una actividad: cada quien edita o elimina los suyos; el supervisor, los de cualquiera */
   async comentarios(id) {
@@ -3644,74 +3669,81 @@ V.monitoreo = {
   valores(m) {
     return B.dom.LECT.map(([k, e]) => String(m[k] ?? "").trim() === "" ? "" : `<span class="mon-val ${B.dom.rango(k, m[k]) ? "fuera" : ""}"><b>${e}</b>${U.esc(m[k])}</span>`).join(" ") || `<span class="muted peque">sin lecturas</span>`;
   },
+  // secciones plegables: cada equipo recuerda cuales dejo abiertas (localStorage b_mon_sec_<clave>)
+  secAbierta(k, def) { try { const v = localStorage.getItem("b_mon_sec_" + k); return v == null ? def : v === "1"; } catch (e) { return def; } },
+  sec(k, def, ico, color, titulo, resumen, cuerpo) {
+    return `<details class="tarjeta mon-sec" data-sec="${k}" data-tour="mon-${{ lib: "resumen", nl: "nolib" }[k] || k}" ${this.secAbierta(k, def) ? "open" : ""}><summary>${cab(ico, color, titulo, resumen)}<span class="mon-flecha" aria-hidden="true"></span></summary><div class="mon-sec-cuerpo">${cuerpo}</div></details>`;
+  },
+  // renglon compacto de un espacio: lo esencial a la vista; lecturas y botones al desplegarlo (se recuerda mientras no se cambie de pantalla)
+  renglon(e, resumen, badge, cuerpo) {
+    const ab = (this.abiertos = this.abiertos || new Set()).has(+e.num);
+    return `<details class="mon-item" data-num="${e.num}" ${ab ? "open" : ""}><summary><span class="mon-it-tit">${resumen}</span>${badge}<span class="mon-flecha" aria-hidden="true"></span></summary><div class="mon-item-cuerpo">${cuerpo}</div></details>`;
+  },
   render(c) {
-    const { f, t } = T(), sup = B.dom.esSup(), D = B.dom;
+    const { f, t } = T(), sup = B.dom.esSup(), D = B.dom, ahora = U.ahoraISO();
     // filtro por unidad (se recuerda en este equipo): aplica a las listas, las bitacoras para llenar y los reportes de abajo
     let uni = ""; try { uni = localStorage.getItem("b_mon_uni") || ""; } catch (e) { } if (uni !== "U1" && uni !== "U2") uni = "";
     const deU = e => !uni || D.ecUni(e) === uni;
-    const segT = D.ecSeguimiento(f, t), seg = segT.filter(x => deU(x.e)), faltan = seg.filter(x => !x.ok);
+    // estado REAL: un espacio con cierre registrado (hasta ahora) ya no se muestra abierto aunque se este viendo un turno anterior.
+    // El aviso de "sin monitoreo" se sigue contando por el turno elegido arriba. El reporte del turno no cambia.
+    const yaCerrado = e => !!e.cierre && e.cierre <= ahora;
+    const segT = D.ecSeguimiento(f, t).filter(x => !yaCerrado(x.e)), seg = segT.filter(x => deU(x.e)), faltan = seg.filter(x => !x.ok);
     const nlT = D.ecNoLiberados(), noLib = nlT.filter(deU);
-    const cerrados = B.estado.ec.filter(e => e.cierre && !e.noLib && deU(e)).sort((a, b) => String(b.cierre).localeCompare(String(a.cierre))).slice(0, 12);
+    const cerrados = B.estado.ec.filter(e => yaCerrado(e) && !e.noLib && deU(e)).sort((a, b) => String(b.cierre).localeCompare(String(a.cierre))).slice(0, 30);
     const cuenta = u => segT.filter(x => !u || D.ecUni(x.e) === u).length + nlT.filter(e => !u || D.ecUni(e) === u).length;
+    const ult = u => u ? `${U.fh(u.fh)}${u.lib ? " (liberación)" : ""} · ${U.esc(u.pers)}` : "sin registros";
+    const botones = (e, extra) => `<div class="mon-botones">${extra}</div>`;
+    const libHtml = seg.length ? seg.map(({ e, u, ok, elevs }) => this.renglon(e,
+      `<b>EC #${U.esc(D.ecNum(e))}</b> · ${U.esc(e.esp)}<small>${elevs.length ? elevs.length + " elevaciones" + (elevs.some(x => !x.ok) ? " · faltan " + elevs.filter(x => !x.ok).map(x => U.esc(x.elev || "sin anotar")).join(", ") : "") : "último " + ult(u)}${e.cierre ? " · se cierra " + U.fh(e.cierre) : ""}</small>`,
+      `<span class="badge ${ok ? "v" : "r"}">${ok ? "Al corriente" : "Sin monitoreo"}</span>`,
+      `<div class="meta"><span>liberado ${e.lib ? U.fh(e.lib) : U.corta(e.fecha) + " " + U.esc(e.turno)}</span><span>${U.esc(e.pers || e.capt || "")}</span><span>${(e.mon || []).length} monitoreo(s) después de la liberación</span><span>${ok ? "con monitoreo " : "sin monitoreo "}${D.ecPlazoTxt(t)}</span></div>
+       ${elevs.length ? elevs.map(x => `<div class="meta mon-lect"><span class="badge ${x.ok ? "v" : "r"}">Elev. ${U.esc(x.elev || "sin anotar")}${x.ok ? "" : " · falta"}</span><span>${ult(x.u)}</span>${this.valores(x.u)}</div>`).join("")
+         : `<div class="meta mon-lect"><span><b>Último:</b> ${ult(u)}</span>${u ? this.valores(u) : ""}</div>`}
+       ${botones(e, `<button class="btn chico verde" data-a="cap">${B.ico("mas")} Capturar monitoreos</button>
+         <button class="btn chico sec" data-a="his">${B.ico("historial")} Historial (${D.ecMons(e).length})</button>
+         ${sup ? `<button class="btn chico sec" data-a="bit">${B.ico("imprimir")} Bitácora</button><button class="btn chico fantasma" data-a="cer">${B.ico("ok")} Cerrar espacio</button><button class="btn chico fantasma" data-a="edi" title="Corregir lecturas, hora, número, fecha del reporte o estatus">${B.ico("editar")} Editar registro</button>` : ""}`)}`)).join("")
+      : ui.vacio("Sin espacios confinados abiertos" + (uni ? " de " + uni : "") + ".", "escudo");
+    const nlHtml = noLib.map(e => { const u = D.ecUltimoMon(e); return this.renglon(e,
+      `<b>${U.esc(D.ecNum(e))}</b> · ${U.esc(e.esp)}<small>última prueba ${ult(u)} · ${D.ecMons(e).length} prueba(s)</small>`, `<span class="badge r">NO LIBERADO</span>`,
+      `<div class="meta"><span>primera prueba ${e.lib ? U.fh(e.lib) : U.corta(e.fecha)}</span><span>${U.esc(e.pers || e.capt || "")}</span></div>
+       <div class="meta mon-lect"><span><b>Última prueba:</b> ${ult(u)}</span>${u ? this.valores(u) : ""}</div>${u && u.obs ? `<div class="meta">${U.esc(u.obs)}</div>` : ""}
+       ${botones(e, `<button class="btn chico verde" data-a="cap">${B.ico("mas")} Capturar otra prueba</button>
+         ${sup ? `<button class="btn chico sec" data-a="lib" title="Solo supervisores: con las lecturas de una prueba nueva">${B.ico("ok")} Liberar manualmente</button><button class="btn chico fantasma" data-a="edi" title="Corregir lecturas u hora, o cambiar el estatus si se marcó mal">${B.ico("editar")} Editar registro</button>` : ""}
+         <button class="btn chico sec" data-a="his">${B.ico("historial")} Historial (${D.ecMons(e).length})</button>`)}`); }).join("");
+    const cerHtml = cerrados.map(e => this.renglon(e,
+      `<b>EC #${U.esc(D.ecNum(e))}</b> · ${U.esc(e.esp)}<small>cerrado ${U.fh(e.cierre)} por ${U.esc(e.cerro || "")}</small>`, `<span class="badge g">Cerrado</span>`,
+      `<div class="meta"><span>liberado ${e.lib ? U.fh(e.lib) : U.corta(e.fecha)}</span><span>${(e.mon || []).length} monitoreo(s)</span></div>
+       ${botones(e, `<button class="btn chico sec" data-a="his">${B.ico("historial")} Historial</button>${sup ? `<button class="btn chico sec" data-a="bitc">${B.ico("imprimir")} Bitácora</button><button class="btn chico fantasma" data-a="rea">Reabrir</button><button class="btn chico fantasma" data-a="edi">${B.ico("editar")} Editar registro</button>` : ""}`)}`)).join("");
     c.innerHTML = `
-      <div class="tarjeta" style="padding:10px 16px"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><b style="font-size:13px">Unidad</b>
+      <div class="tarjeta mon-filtro"><b style="font-size:13px">Unidad</b>
         <div class="chips-ali" style="min-height:0">${[["", "Todas"], ["U1", "U1"], ["U2", "U2"]].map(([k, n]) => `<label class="chip-ali" title="Espacios que siguen liberados y no liberados"><input type="radio" name="monUni" value="${k}" ${uni === k ? "checked" : ""}><span>${n} (${cuenta(k)})</span></label>`).join("")}</div>
-        <span class="muted peque">${uni ? "Solo se muestran los espacios de <b>" + uni + "</b>; los reportes de abajo también salen solo de " + uni + "." : "Elige una unidad para ver y reportar solo sus espacios."}</span></div></div>
-      <div class="tarjeta" data-tour="mon-resumen">${cab("reloj", faltan.length ? "r" : "v", `Espacios que siguen liberados${uni ? " · " + uni : ""} (${seg.length})`,
-        seg.length ? (faltan.length ? `<b style="color:var(--rojo)">${faltan.length} sin monitoreo</b> ${D.ecPlazoTxt(t)} · ${seg.length - faltan.length} al corriente.` : `Todos tienen monitoreo ${D.ecPlazoTxt(t)}.`)
-          : "No hay espacios confinados abiertos" + (uni ? " de " + uni : "") + " a esta fecha.",
-        `${sup && seg.length ? `<button class="btn sec" id="mnBitTodas" title="Hojas en blanco para anotar a mano en campo">${B.ico("imprimir")} Bitácoras para llenar (${seg.length})</button>` : ""}
-         ${sup && seg.length ? `<button class="btn sec" id="mnCerrarVarios">${B.ico("ok")} Cerrar varios…</button>` : ""}`)}
-        <div class="aviso a">${B.ico("info")}<div>En campo anota cada monitoreo <b>a mano</b> en la bitácora impresa del espacio${sup ? "" : " (te la entrega el supervisor)"}. Al terminar el turno transcríbelos con <b>Capturar monitoreos</b>, cada uno con su fecha y hora real.
-          El espacio sigue abierto hasta que un <b>supervisor</b> registra su cierre.</div></div>
-        <div class="lista" data-tour="mon-lista">${seg.length ? seg.map(({ e, u, ok, elevs }) => `
-          <div class="item" data-num="${e.num}" style="flex-wrap:wrap;align-items:flex-start">
-            <div class="cuerpo" style="min-width:240px;flex:1">
-              <div class="tit">EC #${U.esc(D.ecNum(e))} · ${U.esc(e.esp)}</div>
-              <div class="meta"><span>liberado ${e.lib ? U.fh(e.lib) : U.corta(e.fecha) + " " + U.esc(e.turno)}</span><span>${U.esc(e.pers || e.capt || "")}</span><span>${(e.mon || []).length} monitoreo(s) después de la liberación</span></div>
-              ${elevs.length ? elevs.map(x => `<div class="meta" style="color:var(--texto);margin-top:5px;gap:6px;flex-wrap:wrap"><span class="badge ${x.ok ? "v" : "r"}">Elev. ${U.esc(x.elev || "sin anotar")}${x.ok ? "" : " · falta"}</span><span>${U.fh(x.u.fh)}${x.u.lib ? " (liberación)" : ""} · ${U.esc(x.u.pers)}</span>${this.valores(x.u)}</div>`).join("")
-                : `<div class="meta" style="color:var(--texto);margin-top:5px;gap:6px;flex-wrap:wrap"><span><b>Último:</b> ${U.fh(u.fh)}${u.lib ? " (liberación)" : ""} · ${U.esc(u.pers)}</span>${this.valores(u)}</div>`}
-            </div>
-            <span class="badge ${ok ? "v" : "r"}" style="margin-top:2px">${ok ? "Con monitoreo " + D.ecPlazoTxt(t) : "Sin monitoreo " + D.ecPlazoTxt(t)}</span>
-            <div style="display:flex;gap:6px;flex-wrap:wrap;width:100%;margin-top:8px">
-              <button class="btn chico verde" data-a="cap">${B.ico("mas")} Capturar monitoreos</button>
-              <button class="btn chico sec" data-a="his">${B.ico("historial")} Historial (${D.ecMons(e).length})</button>
-              ${sup ? `<button class="btn chico sec" data-a="bit">${B.ico("imprimir")} Bitácora</button>` : ""}
-              ${sup ? `<button class="btn chico fantasma" data-a="cer">${B.ico("ok")} Cerrar espacio</button><button class="btn chico fantasma" data-a="edi" title="Corregir lecturas, hora, número, fecha del reporte o estatus">${B.ico("editar")} Editar registro</button>` : ""}
-            </div>
-          </div>`).join("") : ui.vacio("Sin espacios confinados abiertos.", "escudo")}</div>
-      </div>
-      ${noLib.length ? `<div class="tarjeta" data-tour="mon-nolib">${cab("alerta", "r", `Espacios NO LIBERADOS${uni ? " · " + uni : ""} (${noLib.length})`, "La prueba no fue satisfactoria. Sus lecturas quedan guardadas, pero no cuentan ni salen en el reporte de liberados. Se <b>liberan solos</b> al capturar una prueba con todos sus parámetros satisfactorios" + (sup ? "; como supervisor también puedes liberarlos manualmente." : "."))}
-        <div class="lista">${noLib.map(e => { const u = D.ecUltimoMon(e); return `<div class="item" data-num="${e.num}" style="flex-wrap:wrap;align-items:flex-start">
-          <div class="cuerpo" style="min-width:240px;flex:1"><div class="tit">${U.esc(D.ecNum(e))} · ${U.esc(e.esp)}</div>
-            <div class="meta"><span>primera prueba ${e.lib ? U.fh(e.lib) : U.corta(e.fecha)}</span><span>${U.esc(e.pers || e.capt || "")}</span><span>${D.ecMons(e).length} prueba(s)</span></div>
-            <div class="meta" style="color:var(--texto);margin-top:5px;gap:6px;flex-wrap:wrap"><span><b>Última prueba:</b> ${U.fh(u.fh)} · ${U.esc(u.pers)}</span>${this.valores(u)}</div>
-            ${u.obs ? `<div class="meta">${U.esc(u.obs)}</div>` : ""}</div>
-          <span class="badge r" style="margin-top:2px">NO LIBERADO</span>
-          <div style="display:flex;gap:6px;flex-wrap:wrap;width:100%;margin-top:8px">
-            <button class="btn chico verde" data-a="cap">${B.ico("mas")} Capturar otra prueba</button>
-            ${sup ? `<button class="btn chico sec" data-a="lib" title="Solo supervisores: con las lecturas de una prueba nueva">${B.ico("ok")} Liberar manualmente</button><button class="btn chico fantasma" data-a="edi" title="Corregir lecturas u hora, o cambiar el estatus si se marcó mal">${B.ico("editar")} Editar registro</button>` : ""}
-            <button class="btn chico sec" data-a="his">${B.ico("historial")} Historial (${D.ecMons(e).length})</button></div></div>`; }).join("")}</div></div>` : ""}
-      ${cerrados.length ? `<div class="tarjeta">${cab("ok", "g", "Espacios cerrados recientemente", "Ya no requieren monitoreo. Su historial se conserva.")}
-        <div class="lista">${cerrados.map(e => `<div class="item" data-num="${e.num}" style="flex-wrap:wrap"><div class="cuerpo" style="min-width:220px"><div class="tit" style="font-weight:600">EC #${U.esc(D.ecNum(e))} · ${U.esc(e.esp)}</div>
-          <div class="meta"><span>liberado ${e.lib ? U.fh(e.lib) : U.corta(e.fecha)}</span><span>cerrado ${U.fh(e.cierre)} por ${U.esc(e.cerro || "")}</span><span>${(e.mon || []).length} monitoreo(s)</span></div></div>
-          <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn chico sec" data-a="his">${B.ico("historial")} Historial</button>${sup ? `<button class="btn chico sec" data-a="bitc">${B.ico("imprimir")} Bitácora</button>` : ""}
-          ${sup ? `<button class="btn chico fantasma" data-a="rea">Reabrir</button><button class="btn chico fantasma" data-a="edi">${B.ico("editar")} Editar registro</button>` : ""}</div></div>`).join("")}</div></div>` : ""}`;
+        <span class="muted peque">${uni ? "Solo se muestran los espacios de <b>" + uni + "</b>; los reportes también salen solo de " + uni + "." : "Toca un espacio para ver sus lecturas y botones."}</span></div>
+      ${this.sec("lib", true, "reloj", faltan.length ? "r" : "v", `Siguen liberados${uni ? " · " + uni : ""} (${seg.length})`,
+        seg.length ? (faltan.length ? `<b style="color:var(--rojo)">${faltan.length} sin monitoreo</b> ${D.ecPlazoTxt(t)} · ${seg.length - faltan.length} al corriente.` : `Todos tienen monitoreo ${D.ecPlazoTxt(t)}.`) : "No hay espacios confinados abiertos" + (uni ? " de " + uni : "") + ".",
+        `${sup && seg.length ? `<div class="mon-botones" style="margin:0 0 10px"><button class="btn chico sec" id="mnBitTodas" title="Hojas en blanco para anotar a mano en campo">${B.ico("imprimir")} Bitácoras para llenar (${seg.length})</button><button class="btn chico sec" id="mnCerrarVarios">${B.ico("ok")} Cerrar varios…</button>
+          <a href="#" class="peque" id="mnExpandir" style="margin-left:auto;align-self:center">Desplegar todos</a></div>` : ""}
+        <p class="muted peque" style="margin:0 0 10px">En campo anota cada monitoreo <b>a mano</b> en la bitácora impresa del espacio${sup ? "" : " (te la entrega el supervisor)"} y transcríbelo con <b>Capturar monitoreos</b>, con su fecha y hora real. El espacio sigue abierto hasta que un <b>supervisor</b> registra su cierre.</p>
+        <div class="lista mon-lista" data-tour="mon-lista">${libHtml}</div>`)}
+      ${noLib.length ? this.sec("nl", true, "alerta", "r", `NO liberados${uni ? " · " + uni : ""} (${noLib.length})`, "Se <b>liberan solos</b> al capturar una prueba con todos sus parámetros satisfactorios" + (sup ? "; también puedes liberarlos manualmente." : "."),
+        `<div class="lista mon-lista">${nlHtml}</div>`) : ""}
+      ${cerrados.length ? this.sec("cer", false, "ok", "g", `Cerrados recientemente${uni ? " · " + uni : ""} (${cerrados.length})`, "Ya no requieren monitoreo. Su historial se conserva" + (sup ? " y se pueden reabrir." : "."),
+        `<div class="lista mon-lista">${cerHtml}</div>`) : ""}`;
     if (sup) {
       // Reportes para imprimir o guardar en PDF: monitoreos de los espacios liberados o no liberados, y seguimiento de los no liberados
       const R = this.rep = this.rep || { d1: "", d2: "", tipo: "todos" }, nNL = B.estado.ec.filter(e => (e.noLib || +e.nlNum > 0) && deU(e)).length;
       const TIPOS = { todos: ["Todos los espacios", () => true], abiertos: ["Liberados que siguen abiertos", e => !e.noLib && !e.cierre], lib: ["Liberados (abiertos y cerrados)", e => !e.noLib], cerr: ["Liberados ya cerrados", e => !e.noLib && !!e.cierre], nolib: ["NO liberados (actuales)", e => !!e.noLib] };
-      const caja = document.createElement("div"); caja.className = "tarjeta";
-      caja.innerHTML = `${cab("pdf", "g", "Reportes de monitoreo" + (uni ? " · solo " + uni : ""), "Para imprimir o guardar en PDF. El rango de fechas es opcional; vacío = toda la recarga." + (uni ? " Salen solo los espacios de <b>" + uni + "</b> (cámbialo arriba, en Unidad)." : ""))}
+      const caja = document.createElement("div");
+      caja.innerHTML = this.sec("rep", false, "pdf", "g", "Reportes de monitoreo" + (uni ? " · solo " + uni : ""), "Concentrado, monitoreos, seguimiento de no liberados y hojas para llenar (imprimir o PDF).",
+        `<p class="muted peque" style="margin:0 0 8px">El rango de fechas es opcional; vacío = toda la recarga.${uni ? " Salen solo los espacios de <b>" + uni + "</b> (cámbialo arriba, en Unidad)." : ""}</p>
         <div class="fila" style="align-items:flex-end"><div class="campo" style="flex:0 0 160px"><label>Desde</label><input class="inp" type="date" id="mrD1" value="${R.d1}"></div><div class="campo" style="flex:0 0 160px"><label>Hasta</label><input class="inp" type="date" id="mrD2" value="${R.d2}"></div>
           <div class="campo" style="flex:1 1 240px"><label>Espacios del reporte</label><select class="inp" id="mrTipo">${Object.entries(TIPOS).map(([k, v]) => `<option value="${k}" ${R.tipo === k ? "selected" : ""}>${v[0]} (${B.estado.ec.filter(e => deU(e) && v[1](e)).length})</option>`).join("")}</select></div></div>
-        <div class="mon-reps"><div><b>Concentrado · último monitoreo</b><span>Un renglón por espacio (en pozo seco, por elevación) con su <b>último</b> monitoreo: lecturas, quién y cuándo, y si sigue liberado o ya se cerró. Usa la <b>Unidad</b> de arriba y «Espacios del reporte» para filtrar.</span><p><button class="btn chico sec" data-r="ult" data-m="imp">${B.ico("imprimir")} Imprimir</button><button class="btn chico" data-r="ult" data-m="pdf">${B.ico("pdf")} PDF</button></p></div>
+        <div class="mon-reps"><div><b>Concentrado · último monitoreo</b><span>Un renglón por espacio (en pozo seco, por elevación) con su <b>último</b> monitoreo: lecturas, quién y cuándo, y si sigue liberado o ya se cerró.</span><p><button class="btn chico sec" data-r="ult" data-m="imp">${B.ico("imprimir")} Imprimir</button><button class="btn chico" data-r="ult" data-m="pdf">${B.ico("pdf")} PDF</button></p></div>
           <div><b>Reporte de monitoreos</b><span>Cada espacio con todas sus lecturas: liberación, monitoreos y pruebas, con lo que esté fuera de rango en rojo.</span><p><button class="btn chico sec" data-r="mon" data-m="imp">${B.ico("imprimir")} Imprimir</button><button class="btn chico" data-r="mon" data-m="pdf">${B.ico("pdf")} PDF</button></p></div>
-          <div><b>Bitácora de seguimiento de NO liberados (${nNL})</b><span>Los que siguen sin liberarse y los que ya se liberaron: primera prueba, motivo, cuándo se liberaron, con qué número y cuánto tardaron. Incluye el detalle de cada prueba.</span><p><button class="btn chico sec" data-r="nl" data-m="imp">${B.ico("imprimir")} Imprimir</button><button class="btn chico" data-r="nl" data-m="pdf">${B.ico("pdf")} PDF</button></p></div>
-          <div><b>Hojas para llenar a mano (${noLib.length} no liberados)</b><span>Una hoja por cada espacio NO liberado, con sus pruebas ya capturadas y renglones en blanco para las siguientes.</span><p><button class="btn chico sec" data-r="hojas" data-m="imp" ${noLib.length ? "" : "disabled"}>${B.ico("imprimir")} Imprimir</button><button class="btn chico" data-r="hojas" data-m="pdf" ${noLib.length ? "" : "disabled"}>${B.ico("pdf")} PDF</button></p></div></div>`;
-      c.appendChild(caja);
-      caja.querySelector("#mrD1").onchange = e => R.d1 = e.target.value; caja.querySelector("#mrD2").onchange = e => R.d2 = e.target.value; caja.querySelector("#mrTipo").onchange = e => R.tipo = e.target.value;
-      caja.querySelectorAll("[data-r]").forEach(b => b.onclick = ev => {
+          <div><b>Bitácora de seguimiento de NO liberados (${nNL})</b><span>Los que siguen sin liberarse y los que ya se liberaron: primera prueba, motivo, cuándo se liberaron, con qué número y cuánto tardaron.</span><p><button class="btn chico sec" data-r="nl" data-m="imp">${B.ico("imprimir")} Imprimir</button><button class="btn chico" data-r="nl" data-m="pdf">${B.ico("pdf")} PDF</button></p></div>
+          <div><b>Hojas para llenar a mano (${noLib.length} no liberados)</b><span>Una hoja por cada espacio NO liberado, con sus pruebas ya capturadas y renglones en blanco para las siguientes.</span><p><button class="btn chico sec" data-r="hojas" data-m="imp" ${noLib.length ? "" : "disabled"}>${B.ico("imprimir")} Imprimir</button><button class="btn chico" data-r="hojas" data-m="pdf" ${noLib.length ? "" : "disabled"}>${B.ico("pdf")} PDF</button></p></div></div>`);
+      c.appendChild(caja.firstElementChild);
+      c.querySelector("#mrD1").onchange = e => R.d1 = e.target.value; c.querySelector("#mrD2").onchange = e => R.d2 = e.target.value; c.querySelector("#mrTipo").onchange = e => R.tipo = e.target.value;
+      c.querySelectorAll("[data-r]").forEach(b => b.onclick = ev => {
         if (R.d1 && R.d2 && R.d2 < R.d1) return ui.toast("La fecha «Hasta» no puede ser anterior a «Desde».", "error");
         const sel = () => B.estado.ec.filter(e => deU(e) && TIPOS[R.tipo][1](e)).sort((x, y) => (!!x.noLib - !!y.noLib) || B.dom.ecOrden(x, y));
         const doc = b.dataset.r === "ult" ? B.rep.ecUltimos(sel(), R.d1, R.d2, TIPOS[R.tipo][0] + (uni ? " · " + uni : ""))
@@ -3720,10 +3752,16 @@ V.monitoreo = {
         b.dataset.m === "pdf" ? B.rep.pdf(doc, ev.currentTarget) : B.rep.imprimir(doc);
       });
     }
+    // secciones y renglones plegables: se recuerda lo abierto
+    c.querySelectorAll("details.mon-sec").forEach(d => d.addEventListener("toggle", () => { try { localStorage.setItem("b_mon_sec_" + d.dataset.sec, d.open ? "1" : "0"); } catch (e) { } }));
+    c.querySelectorAll("details.mon-item").forEach(d => d.addEventListener("toggle", () => { d.open ? this.abiertos.add(+d.dataset.num) : this.abiertos.delete(+d.dataset.num); }));
+    const bx = c.querySelector("#mnExpandir");
+    if (bx) { const items = () => [...c.querySelectorAll('details[data-sec="lib"] details.mon-item')], pinta = () => bx.textContent = items().every(d => d.open) ? "Plegar todos" : "Desplegar todos";
+      pinta(); bx.onclick = ev => { ev.preventDefault(); const abrir = !items().every(d => d.open); items().forEach(d => d.open = abrir); setTimeout(pinta, 0); }; }
     // relatoria de cada espacio (supervisores): cronologia en texto para la reportabilidad y los reportes de condicion
-    if (sup) c.querySelectorAll(".item[data-num]").forEach(it => { const b0 = it.querySelector("[data-a]"); if (b0) b0.parentNode.insertAdjacentHTML("beforeend", `<button class="btn chico sec" data-a="rel" title="Cronología en texto del espacio, para la reportabilidad y el reporte de condición (RC)">${B.ico("doc")} Relatoría</button>`); });
+    if (sup) c.querySelectorAll(".mon-item .mon-botones").forEach(b => b.insertAdjacentHTML("beforeend", `<button class="btn chico sec" data-a="rel" title="Cronología en texto del espacio, para la reportabilidad y el reporte de condición (RC)">${B.ico("doc")} Relatoría</button>`));
     const ec = n => B.estado.ec.find(x => +x.num === +n);
-    c.querySelectorAll(".item[data-num] [data-a]").forEach(b => b.onclick = async () => {
+    c.querySelectorAll(".mon-item [data-a]").forEach(b => b.onclick = async () => {
       const e = ec(b.closest("[data-num]").dataset.num); if (!e) return;
       const a = b.dataset.a;
       if (a === "cap") return this.capturar(e);
@@ -3770,13 +3808,20 @@ V.monitoreo = {
       <div class="lecturas">${D.LECT.map(([k, et], n) => `<div class="campo"><label style="${req.includes(k) ? "font-weight:800" : ""}">${et}</label><input class="inp tnum" data-k="${k}" inputmode="decimal" value="${U.esc(v[n])}"></div>`).join("")}</div>
       <div class="campo obs"><label>Observaciones <span style="font-weight:400;text-transform:none;letter-spacing:0">· elige una anterior o escribe</span></label><input class="inp" data-k="obs"></div></div>`; };
     const el0 = pozo ? String(u.elev || elevs[0] || "") : "";
+    // pozo seco: niveles de Configuracion (por unidad) para precargar un renglon por cada uno
+    const niveles = pozo ? D.ecElevLista(e) : [], kEl = v => { const n = parseFloat(v); return isFinite(n) && /^[\d.,\s]+$/.test(String(v).trim()) ? n.toFixed(2) : U.norm(v); };
     let items = null;
     await ui.modal({ titulo: `Capturar monitoreos · EC #${U.esc(D.ecNum(e))}`, icono: "reloj", ancho: true,
       html: `<p style="margin:0 0 4px"><b>${U.esc(e.esp)}</b></p>
         <p class="muted peque" style="margin:0 0 10px">Liberado ${e.lib ? U.fh(e.lib) : U.corta(e.fecha)} · último monitoreo ${U.fh(u.fh)} (${U.esc(u.pers)})${of ? " · muestreo requerido: <b>" + U.esc(of.reqTxt) + "</b>" : ""}.
           Las lecturas vienen con los valores del <b>último monitoreo</b>: anota la hora y corrige solo lo que cambió.</p>
         ${e.noLib ? `<div class="aviso v" style="margin-bottom:10px">${B.ico("ok")}<div>Este espacio está <b>NO LIBERADO</b>. Si en esta prueba todas las lecturas requeridas están capturadas y dentro de rango, se <b>libera automáticamente</b> y recibe su número.</div></div>` : ""}
-        ${pozo ? `<div class="aviso d" style="margin-bottom:10px">${B.ico("info")}<div>El pozo seco es <b>un solo espacio confinado</b>: captura un renglón por cada <b>elevación</b> monitoreada. Al elegir la elevación se cargan sus últimos valores.</div></div><datalist id="mnElevs">${elevs.map(x => `<option value="${U.esc(x)}">`).join("")}</datalist>` : ""}
+        ${pozo ? `<div class="aviso d" style="margin-bottom:10px">${B.ico("info")}<div>El pozo seco es <b>un solo espacio confinado</b>: captura un renglón por cada <b>elevación</b> monitoreada. Al elegir la elevación se cargan sus últimos valores.
+          Si todos los niveles se monitorearon igual, llena el <b>primer renglón</b> y toca <b>Cargar todos los niveles</b>: se copia a cada elevación y puedes corregir lo que no sea idéntico antes de guardar.</div></div>
+          <datalist id="mnElevs">${[...new Map(niveles.concat(elevs).map(x => [kEl(x), x])).values()].map(x => `<option value="${U.esc(x)}">`).join("")}</datalist>
+          <div class="mon-pozo-bar"><button type="button" class="btn chico verde" id="mnNiveles" ${niveles.length ? "" : "disabled"}>${B.ico("mas")} Cargar todos los niveles (${niveles.length})</button>
+            <button type="button" class="btn chico sec" id="mnClonar" title="Copia fecha, hora, iniciales, lecturas y observaciones del primer renglón a los demás (la elevación no cambia)">Copiar el 1er renglón a todos</button>
+            <span class="muted peque">${niveles.length ? "Elevaciones: " + niveles.map(U.esc).join(", ") : "Sin lista de elevaciones: el administrador la captura en Configuración."}</span></div>` : ""}
         <div id="mnFilas">${fila(null, null, previo(el0), el0)}</div>
         <button class="btn sec chico" id="mnMas">${B.ico("mas")} Otro renglón</button>`,
       botones: [{ t: "Cancelar", c: "sec", v: null }, { t: "Guardar monitoreos", c: "verde", v: true, antes: async v => {
@@ -3794,6 +3839,14 @@ V.monitoreo = {
           l.push(it);
         }
         if (!l.length) { ui.toast("Anota la hora de al menos un monitoreo.", "error"); return false; }
+        if (pozo) {
+          const vistos = new Set(), dup = l.find(x => { const k = kEl(x.elev) + "|" + x.fh; if (vistos.has(k)) return true; vistos.add(k); return false; });
+          if (dup) { ui.toast("La elevación " + U.esc(dup.elev) + " está dos veces con la misma fecha y hora. Corrige o quita uno de los renglones.", "error", 7000); return false; }
+          // varios niveles: se muestra lo que se va a guardar y se pide confirmar
+          if (l.length > 1 && !(await ui.confirmar(`Se guardarán <b>${l.length} monitoreos</b> del pozo seco:<div style="max-height:40vh;overflow-y:auto;margin-top:8px">${l.map(x =>
+            `<div style="padding:5px 0;border-bottom:1px solid var(--borde);font-size:12.5px"><b>Elev. ${U.esc(x.elev)}</b> · ${U.fh(x.fh)} · ${U.esc(x.pers)}<br>${D.LECT.filter(([k]) => x[k] !== "").map(([k, et]) => `<span class="mon-val ${D.rango(k, x[k]) ? "fuera" : ""}"><b>${et}</b>${U.esc(x[k])}</span>`).join(" ")}${x.obs ? " · " + U.esc(x.obs) : ""}</div>`).join("")}</div>
+            <p class="muted peque" style="margin:8px 0 0">Si algún nivel no es idéntico, cancela y corrígelo en su renglón.</p>`, "Confirma los niveles del pozo seco", "Guardar " + l.length + " monitoreos"))) return false;
+        }
         if (fuera.length && !(await ui.confirmar("Valores fuera del rango de referencia:<br><b>" + fuera.map(U.esc).join("<br>") + "</b><br><br>¿Registrar de todos modos?", "Atención", "Registrar", true))) return false;
         items = l;
       } }],
@@ -3815,6 +3868,32 @@ V.monitoreo = {
           const m = {}; D.LECT.forEach(([k]) => m[k] = g(k));
           d.innerHTML = fila(g("f"), g("pers"), pozo ? null : m, "");
           caja.appendChild(d.firstElementChild); enlazar(); caja.lastElementChild.querySelector(pozo ? '[data-k="elev"]' : '[data-k="h"]').focus();
+        };
+        // pozo seco: un renglon por cada nivel con los datos del primero (se pueden corregir antes de guardar)
+        const leerFila = tr => { const g = k => { const i = tr.querySelector(`[data-k="${k}"]`); return i ? i.value.trim() : ""; }; const m = { f: g("f"), h: g("h"), pers: g("pers"), obs: g("obs") }; D.LECT.forEach(([k]) => m[k] = g(k)); return m; };
+        const ponerFila = (tr, m) => { for (const k of ["f", "h", "pers", "obs"]) { const i = tr.querySelector(`[data-k="${k}"]`); if (i) i.value = m[k] || ""; } poner(tr, m); };
+        const primero = () => { const p = caja.querySelector(".mon-fila"), m = leerFila(p);
+          if (!U.hora24(m.h)) { ui.toast("Primero anota la hora (y corrige las lecturas) en el primer renglón: eso se copia a los demás niveles.", "error", 7000); p.querySelector('[data-k="h"]').focus(); return null; }
+          return m; };
+        const bn = v.querySelector("#mnNiveles"), bcl = v.querySelector("#mnClonar");
+        if (bn) bn.onclick = () => {
+          const m = primero(); if (!m) return;
+          const p = caja.querySelector(".mon-fila"), ie = p.querySelector('[data-k="elev"]');
+          const usadas = () => new Set([...caja.querySelectorAll('[data-k="elev"]')].map(i => kEl(i.value.trim())).filter(Boolean));
+          if (!ie.value.trim()) ie.value = niveles.find(x => !usadas().has(kEl(x))) || "";
+          let n = 0;
+          for (const el of niveles) {
+            if (usadas().has(kEl(el))) continue;
+            const d = document.createElement("div"); d.innerHTML = fila(m.f, m.pers, m, el);
+            const tr = d.firstElementChild; caja.appendChild(tr); ponerFila(tr, m); n++;
+          }
+          enlazar();
+          ui.toast(n ? `Se agregaron <b>${n}</b> nivel(es) con los datos del primer renglón. Revisa cada uno y corrige lo que no sea idéntico antes de guardar.` : "Ya están todos los niveles de la lista.", n ? "ok" : "", 7000);
+        };
+        if (bcl) bcl.onclick = () => {
+          const m = primero(); if (!m) return;
+          const l = [...caja.querySelectorAll(".mon-fila")].slice(1); if (!l.length) { ui.toast("Solo hay un renglón. Usa «Cargar todos los niveles».", ""); return; }
+          l.forEach(tr => ponerFila(tr, m)); ui.toast(`Se copiaron los datos del primer renglón a ${l.length} renglón(es).`, "ok");
         };
         enlazar();
         setTimeout(() => { const h = caja.querySelector('[data-k="h"]'); if (h) h.focus(); }, 80);
@@ -4348,7 +4427,7 @@ V.config = {
     const s = B.estado.servidor, ofc = B.oficio.cfg();
     const cf = { ...B.estado.config };
     for (const [k, d] of [["ofLinea1", ofc.linea1], ["ofLinea2", ofc.linea2], ["ofLinea3", ofc.linea3], ["ofDepto", ofc.depto], ["ofVoboNombre", ofc.voboNombre],
-      ["ofVoboCargo", ofc.voboCargo], ["ofAutNombre", ofc.autNombre], ["ofAutCargo", ofc.autCargo], ["ofNota", ofc.nota], ["ecDiasSinMon", 1]]) if (cf[k] == null) cf[k] = d;
+      ["ofVoboCargo", ofc.voboCargo], ["ofAutNombre", ofc.autNombre], ["ofAutCargo", ofc.autCargo], ["ofNota", ofc.nota], ["ecDiasSinMon", 1], ["ecElevU1", B.dom.ELEV_POZO], ["ecElevU2", B.dom.ELEV_POZO]]) if (cf[k] == null) cf[k] = d;
     if (cf.heJust == null || cf.heJust === "") cf.heJust = B.dom.heJust();
     const IMGS = { membrete: "Membrete (encabezado)", pie: "Pie de página", ofIzq: "Logos izquierda", ofDer: "Imagen derecha", ofPie: "Pie de página del oficio" };
     const tarjetaImg = t => `<div class="campo"><label>${IMGS[t]}${B.imgs[t] ? ' <span class="badge g">Personalizado</span>' : ' <span class="badge n">Original</span>'}</label>
@@ -4371,6 +4450,7 @@ V.config = {
         <div class="grid2">${campo("heTurno", "Horas extra esperadas por turno", "number", "Valor inicial: 12 h de turno − 8 h de jornada")}${campo("heDescanso", "Horas extra por turno en día de DESCANSO", "number")}</div>
         ${campo("ecDiasSinMon", "Espacios confinados: días sin monitoreo para que aparezca la nota «SIN MONITOREO»", "number", "1 = turno de noche: valen los monitoreos del día anterior y del actual; turno de día: los del mismo día. 2 o más = se avisa hasta que pasen esos días sin monitoreo.")}
         <div class="grid3">${campo("ecInicioU1", "Espacios confinados U1: folio con el que inicia", "number", "Ej. 123 si continúa la numeración de pre-recarga. Los nuevos toman el folio más alto de la unidad + 1.")}${campo("ecInicioU2", "Espacios confinados U2: folio con el que inicia", "number", "Vacío o 1 = empieza en U2-1.")}${campo("ecIniAnio", "Año al que aplican esos inicios", "number", "Folio = U1-#-año. Cada unidad reinicia en 1 cada año nuevo.")}</div>
+        <div class="grid2">${campo("ecElevU1", "Pozo seco U1: elevaciones que se precargan al capturar monitoreos", "text", "Separadas por coma. «Cargar todos los niveles» pone un renglón por cada una.")}${campo("ecElevU2", "Pozo seco U2: elevaciones que se precargan", "text", "Separadas por coma.")}</div>
         ${campo("heJust", "Justificación general del tiempo extra (se propone al capturar y en el oficio)", "text", "Los técnicos pueden usarla tal cual o escribir otra.")}
         ${campo("carpetaPDF", "Carpeta para los PDF (vacío = carpeta REPORTES junto al sistema)", "text", "Se aplica al reiniciar el servidor.")}
         ${cab("doc", "g", "Oficio semanal de tiempo extra", "Encabezado y firmas del formato oficial. Cada trabajador captura su categoría y título.", "", "cfg-oficio")}
@@ -4537,6 +4617,7 @@ B.editarActividad = async function (id) {
         titulo: "Editar actividad · ID " + a.id, icono: "editar", ancho: true,
         html: `<p class="muted peque" style="margin:0 0 10px">${a.ini ? "<b>" + U.esc(a.ini) + "</b> " + U.esc(B.dom.nombre(a.ini)) : "Por asignar"} · ${B.t.corto(a.fecha, a.turno)}</p>
           <div class="campo"><label>Actividad</label><textarea class="inp" id="eaTxt" rows="3">${U.esc(a.txt)}</textarea></div>
+          ${V.actividades.botonComentarios(a, "eaComs")}
           <div class="campo"><label>Estatus</label>${ui.seg("eaEst", ops, a.est, "estatus")}</div>
           <div class="campo"><label>Unidad (hoja de asignación)</label>${ui.seg("eaUni", ["General", "Unidad 1", "Unidad 2"], { "": "General", U1: "Unidad 1", U2: "Unidad 2" }[a.uni || ""])}</div>
           <label class="chip-ali" style="margin:8px 0 0"><input type="checkbox" id="eaRecu" ${esRecu ? "checked" : ""}><span>Actividad <b>recurrente</b> (aparece en la hoja de asignación y por asignar en cada turno hasta desactivarla)</span></label>
@@ -4544,7 +4625,7 @@ B.editarActividad = async function (id) {
           ${grp.length > 1 ? `<p class="muted peque" style="margin:0 0 8px">Actividad compartida con <b>${U.esc(grp.map(x => x.ini).join("/"))}</b>: el cambio vale para todos.</p>` : ""}
           <p class="muted peque" style="margin:8px 0 0"><b>Realizada</b>: sale solo en el reporte de su turno. <b>En proceso / Pendiente</b>: se repite en cada reporte hasta concluirla.
           <b>Concluida</b>: se cierra en el turno de trabajo seleccionado (${B.t.corto(T0.f, T0.t)}).</p>`,
-        alAbrir: v => ui.activarSeg(v),
+        alAbrir: v => { ui.activarSeg(v); V.actividades.enlazarComentarios(v, a.id, "eaComs"); },
         botones: [{ t: "Cancelar", c: "sec", v: null }, { t: "Guardar", c: "verde", v: v => ({ txt: v.querySelector("#eaTxt").value.trim(), est: ui.segValor(v.querySelector('[data-seg="eaEst"]')), uni: { General: "", "Unidad 1": "U1", "Unidad 2": "U2" }[ui.segValor(v.querySelector('[data-seg="eaUni"]'))], recurrente: v.querySelector("#eaRecu").checked }) }]
       });
       if (!r) return;
@@ -10357,7 +10438,7 @@ B.inter = {
       const msg = "Bitácora 24RU1 · capturas de " + B.usuario.ini + " (" + p.n + "). En la PC: Celulares → Pegar del portapapeles.\n" + cod;
       return (await B.cod.copiar(msg)) ? fin("copiado") : fin("fallo", "el navegador no dejó copiar");
     }
-    if (modo === "nube") { await B.nube.enviar(p); return fin("nube"); }
+    if (modo === "nube") { await B.nube.enviar(p); try { await B.nube.marcarEnviadas(JSON.parse(p.texto).ops); } catch (e) { } return fin("nube"); }
     if (!modo) { const r = await this.compartirArchivo(p.file, p.nombre, p.pdf, "application/pdf"); return fin(r.modo, r.error); }
     U.descargar(p.nombre, p.pdf, "application/pdf");
     return fin("descargado", error);
@@ -10638,6 +10719,43 @@ B.nube = {
     } catch (e) { this.paqEstado = "No se pudo mandar solo: " + e.message; }
     finally { this.ocupadoPaq = false; const es = document.querySelector("#paqAutoEst"); if (es) es.textContent = this.paqEstado || ""; }
   },
+  /* ---------- celular: envio automatico de las capturas (v4.22). Cada captura se manda sola por internet unos segundos despues
+     de guardarla; si no hay senal se reintenta al abrir o volver a la app, al recuperar la conexion y cada 5 minutos.
+     En Android (Chrome) ademas se registra un envio en segundo plano (Background Sync del service worker), que se hace aunque
+     la app este cerrada en cuanto vuelve la senal. En iPhone eso no existe: se manda al abrir la app.
+     Las capturas siguen como pendientes hasta que llega el paquete de la PC que las confirma (la PC ignora lo repetido). */
+  envioOn() { try { return localStorage.getItem("b_cel_envio") !== "0"; } catch (e) { return true; } },
+  async enviadas() { return new Set((await B.local.leer("enviadosNube")) || []); },
+  async marcarEnviadas(ops) {
+    const s = await this.enviadas(); (ops || []).forEach(o => o && o.uid && s.add(o.uid));
+    await B.local.escribir("enviadosNube", [...s].slice(-3000));
+  },
+  // capturas que aun no se han mandado por internet (las enviadas esperan la confirmacion de la PC)
+  async porEnviar() { const s = await this.enviadas(); return (await B.inter.pendientes()).filter(o => o && o.uid && !s.has(o.uid)); },
+  programarEnvio() { if (!B.modoMovil) return; clearTimeout(this.relojEnv); this.relojEnv = setTimeout(() => this.autoEnviar(), 4000); },
+  registrarFondo() { try { if (navigator.serviceWorker) navigator.serviceWorker.ready.then(r => r.sync && r.sync.register("b24-capturas")).catch(() => { }); } catch (e) { } },
+  async autoEnviar() {
+    if (!B.modoMovil || !B.usuario || !this.envioOn() || this.ocupadoEnv || !this.segura() || !this.cfg()) return;
+    this.ocupadoEnv = true;
+    try {
+      const ops = await this.porEnviar(); if (!ops.length) return;
+      if (navigator.onLine === false) { this.envEstado = { fh: U.ahoraISO(), n: ops.length, error: "sin señal: se mandarán al recuperarla" }; this.registrarFondo(); return; }
+      const u = B.usuario, texto = JSON.stringify({ tipo: "b24-capturas", version: B.app.VERSION, generado: U.ahoraISO(), ini: u.ini, nombre: u.nombre, ops, auto: true });
+      try { await this.enviar({ texto, n: ops.length }); }
+      catch (e) { this.envEstado = { fh: U.ahoraISO(), n: ops.length, error: e.message }; this.registrarFondo(); return; }
+      await this.marcarEnviadas(ops);
+      this.envEstado = { fh: U.ahoraISO(), n: ops.length, error: "", ok: true };
+      B.ui.toast(ops.length === 1 ? "Tu captura se envió sola a la PC." : ops.length + " capturas se enviaron solas a la PC.", "ok", 3500);
+    } catch (e) { this.envEstado = { fh: U.ahoraISO(), error: e.message }; }
+    finally {
+      this.ocupadoEnv = false;
+      try { if (B.app.estadoMovil) B.app.estadoMovil(); const es = document.querySelector("#mEnvAutoEst"); if (es) es.innerHTML = this.envEstadoTxt(); } catch (e) { }
+    }
+  },
+  envEstadoTxt() {
+    const s = this.envEstado; if (!s) return "";
+    return s.error ? `<span style="color:var(--rojo)">Último intento ${U.fh(s.fh)}: ${U.esc(s.error)}</span>` : `Último envío automático: ${U.fh(s.fh)} (${s.n} captura(s)).`;
+  },
   /* ---------- celular: descarga automatica de los datos nuevos que mando la PC (al abrir la app, al volver a ella y cada 10 min) */
   celAutoOn() { try { return localStorage.getItem("b_cel_auto") !== "0"; } catch (e) { return true; } },
   async celAuto() {
@@ -10769,6 +10887,10 @@ setTimeout(() => B.nube.auto(), 30000); B.nube.programar();
 setTimeout(() => B.nube.autoPaq(), 90000); B.nube.programarPaq();
 setTimeout(() => B.nube.celAuto(), 15000); setInterval(() => B.nube.celAuto(), 10 * 60000);
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && Date.now() - (B.nube.celUlt || 0) > 120000) B.nube.celAuto(); });
+// envio automatico de capturas del celular: al abrir, al volver a la app, al recuperar la senal y cada 5 minutos
+setTimeout(() => B.nube.autoEnviar(), 8000); setInterval(() => B.nube.autoEnviar(), 5 * 60000);
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") B.nube.autoEnviar(); });
+window.addEventListener("online", () => B.nube.autoEnviar());
 
 /* ===================================================================== VISTA: Celulares / Enviar y recibir */
 V.celular = {
@@ -10965,6 +11087,7 @@ V.celular = {
   },
   async movil(c) {
     const pend = await B.inter.pendientes(), paq = await B.inter.infoPaquete(), ult = await B.local.leer("ultimoEnvio"), nube = !!(B.nube.cfg() && B.nube.segura()), nubeH = nube && !!B.nube.cfg().hoja;
+    const sinMandar = nube ? (await B.nube.porEnviar()).length : pend.length;
     const horas = paq && paq.generado ? Math.round((Date.now() - new Date(paq.generado + ":00").getTime()) / 36e5) : null;
     c.innerHTML = `
       <div class="cuadricula">
@@ -10975,6 +11098,8 @@ V.celular = {
           <details style="margin-top:8px"><summary class="peque" style="cursor:pointer;font-weight:600">Otras formas de enviar (archivo)</summary>
             <button class="btn sec bloque" id="mEnviar" style="margin-top:8px">${B.ico("subir")} Compartir el archivo por WhatsApp</button>
             <button class="btn sec bloque" id="mDescargar" style="margin-top:8px">${B.ico("descargar")} Guardar el archivo en el celular</button></details>`}
+        ${nube ? `<label class="peque" style="display:flex;gap:8px;align-items:center;cursor:pointer;margin:10px 0 0"><input type="checkbox" id="mEnvAuto" ${B.nube.envioOn() ? "checked" : ""} style="width:18px;height:18px"> Enviar solas mis capturas por internet (al guardarlas; si no hay señal, en cuanto la haya)</label>
+          <p class="peque muted" style="margin:4px 0 0" id="mEnvAutoEst">${pend.length ? (sinMandar ? "<b>" + sinMandar + "</b> sin enviar todavía." : "Todas ya se enviaron; esperan la confirmación de la PC (llega con el siguiente paquete).") + " " : ""}${B.nube.envEstadoTxt()}</p>` : ""}
         <div id="mAviso"></div>
         <p class="muted peque" style="margin:10px 0 0">${nube ? "<b>Por internet</b> llega directo a la PC (necesitas señal). " : ""}<b>Copiar código</b> copia un texto: abre WhatsApp, pégalo en tu propio chat o en el del turno y envíalo; en la PC se pega en <b>Celulares → Pegar del portapapeles</b>.
           Puedes enviarlo varias veces: la PC ignora lo que ya recibió.${ult ? `<br>Último envío: ${U.fh(ult.fecha)} (${ult.n} capturas).` : ""}</p>
@@ -11010,6 +11135,8 @@ V.celular = {
     const enviar = async (modo, b) => { if (b) b.disabled = true; try { aviso(await B.inter.exportarCapturas(modo, prep)); } catch (e) { ui.error(e); } if (b) b.disabled = false; };
     const toque = (s, modo) => { const b = c.querySelector(s); if (b) b.onclick = () => enviar(modo, modo === "nube" ? b : null); };
     toque("#mEnviar", ""); toque("#mDescargar", "descargar"); toque("#mTexto", "texto"); toque("#mNube", "nube");
+    const mea = c.querySelector("#mEnvAuto");
+    if (mea) mea.onchange = () => { try { localStorage.setItem("b_cel_envio", mea.checked ? "1" : "0"); } catch (x) { } if (mea.checked) B.nube.autoEnviar(); };
     const cargar = async (texto, forzar) => {
       const caja = c.querySelector("#mRes");
       try {
@@ -11212,7 +11339,7 @@ B.vistas = B.vistas || {};
 B.app = {
   trabajo: null,
   ruta: "inicio",
-  info: {}, VERSION: "4.21", servidorViejo: false,
+  info: {}, VERSION: "4.22", servidorViejo: false,
 
   async iniciar() {
     if (B.modoLocal) return this.iniciarLocal();
@@ -11399,7 +11526,7 @@ B.app = {
           <div class="marca"><div class="marca-logo">24RU1</div><div><b>Bitácora S.I.</b><span>${U.esc(B.t.periodo())}${B.estado.servidor.demo ? " · DEMO" : ""}</span></div></div>
           <nav class="nav">${enlaces.map(([g, ls]) => `<div class="nav-grupo">${g}</div>` + ls.map(([r, t, i]) =>
             `<a href="#/${r}" data-r="${r}" data-tour="nav-${r}">${B.ico(i)}<span>${t}</span>${r === "celular" ? '<span class="contador oculto" id="cntCel"></span>' : ""}${r === "monitoreo" ? '<span class="contador oculto" id="cntMon"></span>' : ""}${r === "tarjetas" ? '<span class="contador oculto" id="cntTarj"></span>' : ""}${r === "procedimientos" ? '<span class="contador oculto" id="cntProc"></span>' : ""}${r === "pendientes" ? '<span class="contador oculto" id="cntPend"></span>' : ""}</a>`).join("")).join("")}</nav>
-          <div class="lateral-pie">${sup ? (u.admin ? "Administrador" : "Supervisor") : u.esp ? "Técnico especializado" : "Técnico"} · ${U.esc(u.ini)}<br>${B.modoMovil ? "Datos guardados en este celular" : "Datos guardados en la PC servidor"} · v${U.esc((this.info && this.info.version) || "4.21")}</div>
+          <div class="lateral-pie">${sup ? (u.admin ? "Administrador" : "Supervisor") : u.esp ? "Técnico especializado" : "Técnico"} · ${U.esc(u.ini)}<br>${B.modoMovil ? "Datos guardados en este celular" : "Datos guardados en la PC servidor"} · v${U.esc((this.info && this.info.version) || "4.22")}</div>
         </aside>
         <div class="principal">
           <header class="barra">
@@ -11506,7 +11633,7 @@ B.app = {
   // Celular: cuantas capturas faltan por enviar a la PC y que tan viejo es el paquete de datos (barra, menu y pantalla de inicio)
   async estadoMovil() {
     try {
-      const ruta = this.ruta, n = (await B.inter.pendientes()).length, paq = await B.inter.infoPaquete();
+      const ruta = this.ruta, tot = (await B.inter.pendientes()).length, n = B.nube.cfg() && B.nube.envioOn() ? (await B.nube.porEnviar()).length : tot, paq = await B.inter.infoPaquete();
       const ip = document.getElementById("insPend"), cc = document.getElementById("cntCel");
       if (ip) { ip.innerHTML = B.ico("subir") + n; ip.classList.toggle("oculto", !n || ruta === "celular"); }
       if (cc) { cc.textContent = n; cc.classList.toggle("oculto", !n); }
@@ -11515,7 +11642,7 @@ B.app = {
       const horas = paq && paq.generado ? Math.round((Date.now() - new Date(paq.generado + ":00").getTime()) / 36e5) : null, viejo = horas != null && horas >= 12;
       const d = document.createElement("div");
       d.className = "movil-estado" + (n ? " pend" : viejo ? " viejo" : "");
-      d.innerHTML = `<div>${n ? `<b>${n} captura(s) por enviar a la PC.</b> ` : "<b>Todo enviado.</b> "}Datos del ${paq ? U.fh(paq.generado) : "—"}${viejo ? ` · <b style="color:#8a5a00">hace ${horas} h: pide un paquete nuevo</b>` : ""}</div>
+      d.innerHTML = `<div>${n ? `<b>${n} captura(s) por enviar a la PC.</b> ` : tot ? `<b>Todo enviado</b> (${tot} esperan la confirmación de la PC). ` : "<b>Todo enviado.</b> "}Datos del ${paq ? U.fh(paq.generado) : "—"}${viejo ? ` · <b style="color:#8a5a00">hace ${horas} h: pide un paquete nuevo</b>` : ""}</div>
         <a class="btn ${n ? "verde" : "sec"} chico" href="#/celular">${B.ico("subir")} ${n ? "Enviar" : "Enviar / recibir"}</a>`;
       v.insertBefore(d, v.firstChild);
     } catch (e) { }
