@@ -846,7 +846,7 @@ B.local = {
   /* ---------------------------------------------------------- API equivalente al servidor */
   async llamar(ruta, b) {
     b = b || {};
-    if (ruta === "info") return { ok: true, proyecto: "24RU1", version: "4.22", enRed: false, urls: [], demo: this.sub === "datos_demo", local: true };
+    if (ruta === "info") return { ok: true, proyecto: "24RU1", version: "4.23", enRed: false, urls: [], demo: this.sub === "datos_demo", local: true };
     if (ruta === "login") return this.login(b);
     if (ruta === "imagenes") { const im = (await this.leer("imagenes")) || {}; return { ok: true, membrete: im.membrete || "", pie: im.pie || "", ofIzq: im.ofIzq || "", ofDer: im.ofDer || "", ofPie: im.ofPie || "", ver: im.ver || "" }; }
     if (!this.sesion) this.sesion = this.leeSesion();
@@ -1562,6 +1562,9 @@ B.local = {
           if (capt !== s.ini) e.regPor = s.ini;
           const un = String(it.uni || "").toUpperCase(); e.uni = un === "U1" || un === "U2" ? un : uniProp(L, it.esp);
           if (e.noLib) e.anio = anioTxt(e); else asignarFol(L, e, cfgC);
+          // pozo seco: los demas niveles liberados con las mismas lecturas y hora (igual que el servidor)
+          const niv = [...new Set((it.niveles || []).map(x => String(x).trim()).filter(x => x && x !== (e.elev || "")))];
+          if (niv.length && e.lib) e.mon = niv.map((el, i) => { const m = { id: i + 1, fh: e.lib, elev: el }; for (const k of ["o2", "hr", "temp", "lel", "co", "h2s", "obs"]) m[k] = String(it[k] ?? "").trim(); m.pers = e.pers; m.capt = capt; m.reg = ahora(); if (!e.noLib) m.libNivel = true; return m; });
           L.push(e); nums.push(e.num); folios.push(D.ecNum(e));
           catCambio = this.agregarCatalogo(cat, "espacios", it.esp) || catCambio;
         }
@@ -1674,7 +1677,7 @@ B.local = {
             const el = String(it.elev ?? "").trim();
             if (mon.some(x => x.fh === fh && (x.elev || "") === el)) { repetidos.push(fh); continue; }
             const r = { id: ++id, fh, ...(el ? { elev: el } : {}) }; for (const k of CAM) r[k] = String(it[k] ?? "").trim();
-            r.pers = U.ini(it.pers) || s.ini; r.capt = s.ini; r.reg = ahora(); mon.push(r); nuevos.push(r); n++;
+            r.pers = U.ini(it.pers) || s.ini; r.capt = s.ini; r.reg = ahora(); if (it.libNivel === true && fh === e.lib && !e.noLib) r.libNivel = true; mon.push(r); nuevos.push(r); n++;
           }
           if (!n && !repetidos.length) throw new Error("Captura al menos un monitoreo.");
           let liberado = 0, aviso = "", folioLib = "";
@@ -2242,7 +2245,7 @@ B.rep.ecBitacora = function (lista, vacia) {
 };
 
 /* ---------------------------------------------------------------- reportes de monitoreo de espacios confinados (supervisores) */
-B.rep.ecTipoMon = (e, m) => m.lib ? (e.noLib ? "1ª PRUEBA · NO LIBERADO" : "LIBERACIÓN") : m.nl ? "PRUEBA NO SATISFACTORIA" : (e.noLib ? "PRUEBA · NO LIBERADO" : "MONITOREO");
+B.rep.ecTipoMon = (e, m) => m.lib || m.libNivel ? (e.noLib ? "1ª PRUEBA · NO LIBERADO" : "LIBERACIÓN") : m.nl ? "PRUEBA NO SATISFACTORIA" : (e.noLib ? "PRUEBA · NO LIBERADO" : "MONITOREO");
 B.rep.ecFilasMon = function (e, mons) {
   const D = B.dom, k = v => U.esc(v ?? "");
   return mons.map(m => `<tr><td>${U.corta(m.fh)}</td><td>${U.hora(m.fh)}</td>` + ["o2", "hr", "temp", "lel", "co", "h2s"].map(x => `<td class="${D.rango(x, m[x]) ? "fuera" : ""}">${k(m[x])}</td>`).join("") +
@@ -2338,7 +2341,8 @@ B.rep.ecRelatoria = function (e) {
   for (const m of M) {
     const f = fuera(m), cuando = `${U.corta(m.fh)} ${U.hora(m.fh)} h`, quien = m.pers ? ` por ${m.pers}` : "", el = m.elev ? ` (elevación ${m.elev})` : "", obs = m.obs ? ` Observaciones: ${m.obs}.` : "";
     const res = f.length ? ` Fuera de rango: ${f.join("; ")}.` : " Todas las lecturas con límite dentro de rango.";
-    if (m.lib && !e.noLib) L.push(`${cuando} — LIBERACIÓN del espacio${e.nlNum ? " (después de pruebas no satisfactorias)" : ""} como ${id}${quien}${el}${e.liberoPor ? (e.liberoPor === "AUTO" ? ", liberado al resultar satisfactoria la prueba" : `, liberación registrada por ${e.liberoPor}`) : ""}: ${lect(m)}.${res}${obs}`);
+    if (m.libNivel && !e.noLib) L.push(`${cuando} — LIBERACIÓN de la elevación ${m.elev || ""} junto con la primera, con las mismas lecturas${quien}: ${lect(m)}.${res}${obs}`);
+    else if (m.lib && !e.noLib) L.push(`${cuando} — LIBERACIÓN del espacio${e.nlNum ? " (después de pruebas no satisfactorias)" : ""} como ${id}${quien}${el}${e.liberoPor ? (e.liberoPor === "AUTO" ? ", liberado al resultar satisfactoria la prueba" : `, liberación registrada por ${e.liberoPor}`) : ""}: ${lect(m)}.${res}${obs}`);
     else if (m.lib || m.nl || e.noLib) L.push(`${cuando} — ${m.lib ? "Primera prueba" : "Prueba"} NO SATISFACTORIA${quien}${el}: ${lect(m)}.${res}${obs} El espacio NO se liberó.`);
     else L.push(`${cuando} — Monitoreo${quien}${el}: ${lect(m)}.${res}${obs}`);
   }
@@ -3090,6 +3094,7 @@ V.espacios = {
         <div class="campo obs ec-res"><label>Resultado de la prueba</label>${ui.seg("res", ["Liberado", "NO liberado"], "Liberado")}
           <div class="ec-nl oculto">${B.ico("alerta", 'style="width:14px;height:14px;flex:none"')}<span>Se guarda con sus lecturas como <b>NO LIBERADO</b>: no recibe número de espacio confinado ni sale en el reporte de liberados. Queda en <b>Monitoreo de E.C.</b>: ahí se captura la siguiente prueba y se libera solo cuando todos sus parámetros sean satisfactorios.</span></div></div>
         <div class="ec-req"></div>
+        <div class="ec-pozo oculto"></div>
         <div class="ec-ult"></div>
         <div class="lecturas">${[["o2", "O2 (%)"], ["hr", "HR (%)"], ["temp", "Temp (°C)"], ["lel", "LEL (%)"], ["co", "CO (ppm)"], ["h2s", "H2S (ppm)"]]
           .map(([k, e]) => `<div class="campo"><label>${e}</label><input class="inp tnum" data-k="${k}" inputmode="decimal"></div>`).join("")}</div>
@@ -3141,6 +3146,20 @@ V.espacios = {
           ui.toast("Datos de la liberación anterior copiados. Las lecturas y la hora se capturan de nuevo.", "ok", 4500);
         };
       };
+      // pozo seco: casillas con los niveles fijos; cada nivel marcado queda registrado con las mismas lecturas y la misma hora
+      const cajaPozo = tr.querySelector(".ec-pozo");
+      const pintarPozo = pozo => {
+        cajaPozo.classList.toggle("oculto", !pozo); if (!pozo) { cajaPozo.innerHTML = ""; return; }
+        const antes = new Set([...cajaPozo.querySelectorAll("[data-niv]:checked")].map(x => x.dataset.niv));
+        const lista = B.dom.ecElevLista({ esp: iEsp.value, uni: tr.querySelector('[data-k="uni"]').value });
+        cajaPozo.innerHTML = `<div class="campo" style="margin:8px 0 0"><label style="font-weight:800">Niveles del pozo seco que se liberan · <a href="#" data-nivtodos>Todos</a> · <a href="#" data-nivninguno>Ninguno</a></label>
+          <div class="chips-ali">${lista.map(x => `<label class="chip-ali"><input type="checkbox" data-niv="${U.esc(x)}" ${antes.has(x) ? "checked" : ""}><span>Elev. ${U.esc(x)}</span></label>`).join("")}</div>
+          <span class="ayuda">Cada nivel marcado queda registrado con las mismas lecturas y la misma hora. Si alguno tuvo lecturas distintas, márcalo aquí y corrígelo después en Monitoreo de E.C. (Historial) o en Concentrados.</span></div>`;
+        const todos = v => cajaPozo.querySelectorAll("[data-niv]").forEach(x => x.checked = v);
+        cajaPozo.querySelector("[data-nivtodos]").onclick = ev => { ev.preventDefault(); todos(true); };
+        cajaPozo.querySelector("[data-nivninguno]").onclick = ev => { ev.preventDefault(); todos(false); };
+      };
+      tr.querySelector('[data-k="uni"]').addEventListener("change", () => pintarPozo(B.ecLista.esPozo(iEsp.value)));
       const alEsp = () => {
         alUlt();
         // unidad propuesta por el nombre del espacio, la lista oficial o la ultima vez que se registro (si no la eligieron a mano)
@@ -3151,7 +3170,8 @@ V.espacios = {
         if (!o) { req.innerHTML = ""; return; }
         const pozo = B.ecLista.esPozo(iEsp.value);
         req.innerHTML = `<b>${U.esc(o.edif)}</b> · nivel ${U.esc(o.nivel)} · muestreo requerido: <b>${U.esc(o.reqTxt)}</b>` +
-          (pozo ? `<br>Pozo seco: es <b>un solo espacio confinado</b>. Anota la elevación de esta liberación en la tarjeta de aviso; los monitoreos de cada elevación se registran en <b>Monitoreo de E.C.</b>` : "");
+          (pozo ? `<br>Pozo seco: es <b>un solo espacio confinado</b> que se registra por elevación. Marca abajo los <b>niveles que se liberan</b> con estas lecturas; los monitoreos siguientes se capturan en <b>Monitoreo de E.C.</b>` : "");
+        pintarPozo(pozo);
         o.campos.forEach(k => { const i = tr.querySelector(`.lecturas [data-k="${k}"]`); if (i) i.parentNode.querySelector("label").style.fontWeight = "800"; });
         const ed = tr.querySelector('[data-k="edif"]'), el = tr.querySelector('[data-k="elev"]');
         // edificio y elevacion se proponen solos (y se actualizan si cambia el espacio, salvo que los hayan escrito a mano)
@@ -3174,9 +3194,12 @@ V.espacios = {
         if (!g("esp")) return;
         if (!g("hora")) faltan.push("Renglón " + (i + 1) + ": falta la hora " + (tr.dataset.nl ? "de la prueba" : "de liberación"));
         if (!g("uni")) faltan.push("Renglón " + (i + 1) + ": elige la unidad (U1 o U2)");
+        const niv = B.ecLista.esPozo(g("esp")) ? [...tr.querySelectorAll("[data-niv]:checked")].map(x => x.dataset.niv) : [];
+        if (B.ecLista.esPozo(g("esp")) && !niv.length && !g("elev")) faltan.push("Renglón " + (i + 1) + ": pozo seco, marca los niveles que se liberan");
         const it = { ...(tr.dataset.nl ? { noLib: true } : {}), esp: g("esp"), uni: g("uni"), o2: g("o2"), hr: g("hr"), temp: g("temp"), lel: g("lel"), co: g("co"), h2s: g("h2s"), pers: g("pers").toUpperCase(), obs: g("obs") };
         if (g("hora")) it.lib = B.t.fechaHora(f, t, g("hora"));
         for (const k of ["edif", "elev", "equipo", "cuarto", "ilum", "ruido", "otros", "tLig", "tMod", "tPes", "tDesc"]) if (g(k)) it[k] = g(k);
+        if (niv.length) { it.elev = niv[0]; if (niv.length > 1) it.niveles = niv.slice(1); }
         const epp = [...tr.querySelectorAll("[data-epp]:checked")].map(x => x.dataset.epp); if (epp.length) it.epp = epp.join(", ");
         if (!it.noLib) for (const k of ["o2", "lel", "co", "h2s"]) if (B.dom.rango(k, it[k])) fuera.push(it.esp + ": " + k.toUpperCase() + " = " + it[k]);
         items.push(it);
@@ -3525,6 +3548,7 @@ V.concentrados = {
         : U.csv("Concentrado vigilancias " + B.estado.config.proyecto, ["#", "Descripción", "Inicio", "INOP", "Ubicación", "Componente", "Retiro", "Estatus", "Observaciones", "Alta", "Retiro por", "Fecha reporte", "Turno"],
           base.map(v => [v.num, v.desc, U.fh(v.inicio), v.inop, v.ubic, v.comp, U.fh(v.retiro), v.est, v.obs, v.capAlta, v.capRet, U.corta(v.fecha), v.turno]));
       c.querySelectorAll("[data-ed]").forEach(b => b.onclick = () => this.editar(esEC ? "ec" : "vig", +b.dataset.ed));
+      c.querySelectorAll("[data-his]").forEach(b => b.onclick = () => V.monitoreo.historial(+b.dataset.his));
       const bf = c.querySelector("#cFus");
       if (bf) {
         const act = () => { const n = this.sel.size; bf.disabled = n < 2; bf.innerHTML = B.ico("reutilizar") + " Fusionar duplicados (" + n + ")"; };
@@ -3542,7 +3566,7 @@ V.concentrados = {
     return `<table class="tabla"><thead><tr>${sel ? `<th title="Marca los registros duplicados del mismo espacio para fusionarlos"></th>` : ""}<th>#</th><th>Espacio confinado</th><th>O2</th><th>HR</th><th>Temp</th><th>LEL</th><th>CO</th><th>H2S</th><th>Día que se liberó</th><th>Personal TSI</th><th>Observaciones</th><th>Reporte</th>${sup ? "<th></th>" : ""}</tr></thead><tbody>
       ${l.map(e => `<tr style="${B.dom.ecFaltan(e).length ? "background:#FFF7DB" : ""}" title="${B.dom.ecFaltan(e).length ? "Falta: " + B.dom.ecFaltan(e).join(", ") : ""}">${sel ? `<td class="c"><input type="checkbox" data-sel="${e.num}" ${sel.has(e.num) ? "checked" : ""} style="width:17px;height:17px"></td>` : ""}<td class="c" style="white-space:nowrap"><b>${U.esc(B.dom.ecNum(e))}</b>${e.noLib ? `<div class="peque" style="color:#8a6526;font-weight:700">NO LIBERADO</div>` : ""}${B.dom.ecFaltan(e).length ? `<div class="peque" style="color:var(--rojo);font-weight:700">FALTA DATO</div>` : ""}</td><td>${U.esc(e.esp)}</td>${["o2", "hr", "temp", "lel", "co", "h2s"].map(k => `<td class="c ${B.dom.rango(k, e[k]) ? "alerta" : ""}">${U.esc(e[k])}</td>`).join("")}
       <td class="tnum">${U.fh(e.lib)}</td><td>${U.esc(e.pers)}</td><td>${U.esc(e.obs)}</td><td class="muted">${B.t.corto(e.fecha, e.turno)}</td>
-      ${sup ? `<td class="acc"><button class="btn fantasma btn-icono" data-ed="${e.num}" title="Editar">${B.ico("editar")}</button><button class="btn fantasma btn-icono" data-del="${e.num}" title="Eliminar">${B.ico("basura")}</button></td>` : ""}</tr>`).join("")}</tbody></table>`;
+      ${sup ? `<td class="acc" style="white-space:nowrap"><button class="btn fantasma btn-icono" data-ed="${e.num}" title="Editar la liberación">${B.ico("editar")}</button><button class="btn fantasma btn-icono" data-his="${e.num}" title="${B.dom.ecPorElev(e) ? "Niveles y monitoreos: ver, corregir o agregar niveles" : "Monitoreos: ver o corregir"}">${B.ico("historial")}</button><button class="btn fantasma btn-icono" data-del="${e.num}" title="Eliminar">${B.ico("basura")}</button></td>` : ""}</tr>`).join("")}</tbody></table>`;
   },
   tablaVig(l, sup) {
     if (!l.length) return ui.vacio("Sin registros.", "fuego");
@@ -3599,7 +3623,8 @@ V.concentrados = {
         ["tLig", "Estancia trabajo ligero"], ["tMod", "Estancia trabajo moderado"], ["tPes", "Estancia trabajo pesado"], ["tDesc", "Descanso"]]
       : [["desc", "Descripción"], ["inicio", "Inicio (AAAA-MM-DDTHH:MM)"], ["inop", "# INOP"], ["ubic", "Ubicación"], ["comp", "Componente"], ["retiro", "Retiro (AAAA-MM-DDTHH:MM, vacío = activa)"], ["obs", "Observaciones"],
         ["unidad", "Unidad (U1 o U2)"], ["edif", "Edificio"], ["nivel", "Nivel"], ["zona", "Zona de fuego"], ["tipoVig", "Tipo de vigilancia"]];
-    const extra = col === "ec" ? `<div class="campo"><label>Unidad</label><select class="inp" data-k="uni" style="max-width:220px">${["U1", "U2"].map(u => `<option value="${u}" ${B.dom.ecUni(x) === u ? "selected" : ""}>${u}</option>`).join("")}</select>
+    const extra = col === "ec" ? `<div class="aviso d" style="margin-bottom:10px">${B.ico("historial")}<div>${B.dom.ecPorElev(x) ? "Pozo seco: aquí se corrige la liberación de su primer nivel. Los <b>demás niveles</b> y los monitoreos" : "Los <b>monitoreos</b> de este espacio"} se ven y corrigen en <button type="button" class="btn chico sec" data-hisx>${B.ico("historial")} ${B.dom.ecPorElev(x) ? "Niveles y monitoreos" : "Monitoreos"} (${B.dom.ecMons(x).length})</button></div></div>
+      <div class="campo"><label>Unidad</label><select class="inp" data-k="uni" style="max-width:220px">${["U1", "U2"].map(u => `<option value="${u}" ${B.dom.ecUni(x) === u ? "selected" : ""}>${u}</option>`).join("")}</select>
           <span class="ayuda">Cada unidad lleva su propio folio (U1-#-año, U2-#-año). Si cambias la unidad, el espacio toma el siguiente folio de esa unidad en ${B.dom.ecAnio(x)}.</span></div>
       <div class="campo"><label>Estatus del espacio</label>${ui.seg("ecEst", ["Liberado", "NO liberado"], x.noLib ? "NO liberado" : "Liberado")}
           <span class="ayuda">Corrige aquí un espacio que se marcó mal. <b>NO liberado</b>: deja de contar y de salir en el reporte de liberados (queda en Monitoreo de E.C.). <b>Liberado</b>: toma las lecturas y la hora de este registro.</span></div>
@@ -3610,7 +3635,7 @@ V.concentrados = {
     const r = await ui.modal({
       titulo: (col === "ec" ? "Corregir EC #" + B.dom.ecNum(x) : "Corregir VIG #" + num), icono: "editar",
       html: `${extra}<div class="grid2">${campos.map(([k, e]) => `<div class="campo"><label>${e}</label><input class="inp" data-k="${k}" value="${U.esc(x[k] ?? "")}"></div>`).join("")}</div>`, ancho: true,
-      alAbrir: v => ui.activarSeg(v),
+      alAbrir: v => { ui.activarSeg(v); const bh = v.querySelector("[data-hisx]"); if (bh) bh.onclick = () => V.monitoreo.historial(num); },
       botones: [{ t: "Cancelar", c: "sec", v: null }, { t: "Guardar", v: v => { const o = { num }; v.querySelectorAll("[data-k]").forEach(i => o[i.dataset.k] = i.value.trim());
         const sg = v.querySelector('[data-seg="ecEst"]'); if (sg) o._nl = ui.segValor(sg) === "NO liberado"; return o; } }]
     });
@@ -3691,7 +3716,7 @@ V.monitoreo = {
     const nlT = D.ecNoLiberados(), noLib = nlT.filter(deU);
     const cerrados = B.estado.ec.filter(e => yaCerrado(e) && !e.noLib && deU(e)).sort((a, b) => String(b.cierre).localeCompare(String(a.cierre))).slice(0, 30);
     const cuenta = u => segT.filter(x => !u || D.ecUni(x.e) === u).length + nlT.filter(e => !u || D.ecUni(e) === u).length;
-    const ult = u => u ? `${U.fh(u.fh)}${u.lib ? " (liberación)" : ""} · ${U.esc(u.pers)}` : "sin registros";
+    const ult = u => u ? `${U.fh(u.fh)}${u.lib || u.libNivel ? " (liberación)" : ""} · ${U.esc(u.pers)}` : "sin registros";
     const botones = (e, extra) => `<div class="mon-botones">${extra}</div>`;
     const libHtml = seg.length ? seg.map(({ e, u, ok, elevs }) => this.renglon(e,
       `<b>EC #${U.esc(D.ecNum(e))}</b> · ${U.esc(e.esp)}<small>${elevs.length ? elevs.length + " elevaciones" + (elevs.some(x => !x.ok) ? " · faltan " + elevs.filter(x => !x.ok).map(x => U.esc(x.elev || "sin anotar")).join(", ") : "") : "último " + ult(u)}${e.cierre ? " · se cierra " + U.fh(e.cierre) : ""}</small>`,
@@ -3911,10 +3936,12 @@ V.monitoreo = {
       const l = D.ecMons(e).slice().reverse();
       return `<p style="margin:0 0 2px"><b>EC #${U.esc(D.ecNum(e))} · ${U.esc(e.esp)}</b></p>
         ${sup ? `<p class="muted peque" style="margin:0 0 6px">Como supervisor puedes corregir o eliminar cualquier monitoreo de esta lista. El renglón de la liberación (lecturas, hora, número) se corrige con <b>Editar registro</b>.</p>` : ""}
+        ${sup && D.ecPorElev(e) && !e.noLib && D.ecLibFH(e) ? (() => { const ya = new Set(D.ecMons(e).filter(m => m.fh === D.ecLibFH(e)).map(m => U.norm(m.elev || ""))), falta = D.ecElevLista(e).filter(x => !ya.has(U.norm(x)));
+          return falta.length ? `<div class="aviso d" style="margin:0 0 10px">${B.ico("info")}<div>Pozo seco: niveles sin registro en la liberación (${U.fh(D.ecLibFH(e))}): <b>${falta.map(U.esc).join(", ")}</b>.<br><button class="btn chico verde" data-addniv style="margin-top:6px">${B.ico("mas")} Agregar niveles…</button></div></div>` : ""; })() : ""}
         <p class="muted peque" style="margin:0 0 10px">${e.noLib ? "NO LIBERADO" : e.cierre ? "Cerrado " + U.fh(e.cierre) + " por " + U.esc(e.cerro || "") : "Sigue liberado"} · ${l.length} registro(s), del más reciente al más antiguo</p>
         <div class="lista">${l.map(m => { const puede = !m.lib && (sup || U.ini(m.capt) === yoI || D.tokensIni(m.pers).includes(yoI));
           return `<div class="item" style="flex-wrap:wrap;align-items:flex-start" data-id="${m.id}" data-fh="${U.esc(m.fh)}"><div class="cuerpo" style="min-width:220px;flex:1">
-            <div class="tit" style="font-weight:600">${U.fh(m.fh)} · ${U.esc(m.pers)} ${m.elev ? `<span class="badge n">Elev. ${U.esc(m.elev)}</span>` : ""} ${m.lib ? (e.noLib ? '<span class="badge r">No liberado</span>' : '<span class="badge d">Liberación</span>') : m.nl ? '<span class="badge r">No liberado</span>' : ""}</div>
+            <div class="tit" style="font-weight:600">${U.fh(m.fh)} · ${U.esc(m.pers)} ${m.elev ? `<span class="badge n">Elev. ${U.esc(m.elev)}</span>` : ""} ${m.lib || m.libNivel ? (e.noLib ? '<span class="badge r">No liberado</span>' : '<span class="badge d">Liberación</span>') : m.nl ? '<span class="badge r">No liberado</span>' : ""}</div>
             <div class="meta" style="color:var(--texto);gap:6px;flex-wrap:wrap;margin-top:4px">${this.valores(m)}</div>
             ${m.obs ? `<div class="meta">${U.esc(m.obs)}</div>` : ""}${!m.lib && m.capt && U.ini(m.capt) !== U.ini(m.pers) ? `<div class="meta"><span>transcribió ${U.esc(m.capt)}</span></div>` : ""}</div>
             ${puede ? `<div style="display:flex;gap:6px"><button class="btn chico sec" data-e>${B.ico("editar")} Corregir</button><button class="btn chico fantasma" data-b>${B.ico("basura")}</button></div>` : ""}</div>`; }).join("")}</div>`;
@@ -3922,7 +3949,18 @@ V.monitoreo = {
     await ui.modal({ titulo: "Historial de monitoreo", icono: "historial", ancho: true, html: `<div id="mnHis">${html()}</div>`, botones: [{ t: "Cerrar", c: "sec", v: null }],
       alAbrir: v => {
         const caja = v.querySelector("#mnHis");
-        const pintar = async () => { await B.api.recargar(); cambio = true; caja.innerHTML = html(); enlazar(); };
+        const pintar = async () => { await B.api.recargar(); cambio = true; caja.innerHTML = html(); enlazar(); niveles(); };
+        // pozo seco: elegir que niveles faltantes se agregan como liberados con las mismas lecturas y hora de la liberacion
+        const niveles = () => { const b = caja.querySelector("[data-addniv]"); if (!b) return; b.onclick = async () => {
+          const e = buscar(), fh = D.ecLibFH(e), ya = new Set(D.ecMons(e).filter(m => m.fh === fh).map(m => U.norm(m.elev || ""))), falta = D.ecElevLista(e).filter(x => !ya.has(U.norm(x)));
+          const sel = await ui.modal({ titulo: "Agregar niveles a la liberación", icono: "mas",
+            html: `<p style="margin:0 0 8px;line-height:1.5">Se registran con las <b>mismas lecturas</b> (${D.LECT.filter(([k]) => e[k] !== "" && e[k] != null).map(([k, et]) => et + " " + U.esc(e[k])).join(" · ")}) y la misma hora (${U.fh(fh)}) de la liberación. Después puedes corregir cada uno.</p>
+              <div class="chips-ali">${falta.map(x => `<label class="chip-ali"><input type="checkbox" data-n="${U.esc(x)}" checked><span>Elev. ${U.esc(x)}</span></label>`).join("")}</div>`,
+            botones: [{ t: "Cancelar", c: "sec", v: null }, { t: "Agregar", c: "verde", v: w => [...w.querySelectorAll("[data-n]:checked")].map(x => x.dataset.n) }] });
+          if (!sel || !sel.length) return;
+          const items = sel.map(el => { const it = { fh, elev: el, pers: e.pers || e.capt || "", obs: e.obs || "", libNivel: true }; D.LECT.forEach(([k]) => it[k] = String(e[k] ?? "")); return it; });
+          try { const r = await B.api.op("ec", "monitoreo", { num, items }); await pintar(); ui.toast(r.n + " nivel(es) agregados.", "ok", 3000); } catch (x) { ui.error(x); }
+        }; };
         const enlazar = () => caja.querySelectorAll("[data-id]").forEach(it => {
           const e = buscar(), m = (e.mon || []).find(x => +x.id === +it.dataset.id && x.fh === it.dataset.fh); if (!m) return;
           const be = it.querySelector("[data-e]"), bb = it.querySelector("[data-b]");
@@ -3942,7 +3980,7 @@ V.monitoreo = {
             try { await B.api.op("ec", "monEditar", { num, id: m.id, fhOrig: m.fh, ...r }); await pintar(); ui.toast("Monitoreo corregido.", "ok", 2500); } catch (x) { ui.error(x); }
           };
         });
-        enlazar();
+        enlazar(); niveles();
       } });
     if (cambio) B.app.render();
   },
@@ -11339,7 +11377,7 @@ B.vistas = B.vistas || {};
 B.app = {
   trabajo: null,
   ruta: "inicio",
-  info: {}, VERSION: "4.22", servidorViejo: false,
+  info: {}, VERSION: "4.23", servidorViejo: false,
 
   async iniciar() {
     if (B.modoLocal) return this.iniciarLocal();
@@ -11526,7 +11564,7 @@ B.app = {
           <div class="marca"><div class="marca-logo">24RU1</div><div><b>Bitácora S.I.</b><span>${U.esc(B.t.periodo())}${B.estado.servidor.demo ? " · DEMO" : ""}</span></div></div>
           <nav class="nav">${enlaces.map(([g, ls]) => `<div class="nav-grupo">${g}</div>` + ls.map(([r, t, i]) =>
             `<a href="#/${r}" data-r="${r}" data-tour="nav-${r}">${B.ico(i)}<span>${t}</span>${r === "celular" ? '<span class="contador oculto" id="cntCel"></span>' : ""}${r === "monitoreo" ? '<span class="contador oculto" id="cntMon"></span>' : ""}${r === "tarjetas" ? '<span class="contador oculto" id="cntTarj"></span>' : ""}${r === "procedimientos" ? '<span class="contador oculto" id="cntProc"></span>' : ""}${r === "pendientes" ? '<span class="contador oculto" id="cntPend"></span>' : ""}</a>`).join("")).join("")}</nav>
-          <div class="lateral-pie">${sup ? (u.admin ? "Administrador" : "Supervisor") : u.esp ? "Técnico especializado" : "Técnico"} · ${U.esc(u.ini)}<br>${B.modoMovil ? "Datos guardados en este celular" : "Datos guardados en la PC servidor"} · v${U.esc((this.info && this.info.version) || "4.22")}</div>
+          <div class="lateral-pie">${sup ? (u.admin ? "Administrador" : "Supervisor") : u.esp ? "Técnico especializado" : "Técnico"} · ${U.esc(u.ini)}<br>${B.modoMovil ? "Datos guardados en este celular" : "Datos guardados en la PC servidor"} · v${U.esc((this.info && this.info.version) || "4.23")}</div>
         </aside>
         <div class="principal">
           <header class="barra">
