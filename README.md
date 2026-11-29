@@ -2,4 +2,4 @@
 
 Aplicación web sin datos: la información se carga en cada celular con el paquete de datos que genera la bitácora de la PC.
 
-Versión 4.24.2 · publicada 2026-11-28 23:09
+Versión 4.25 · publicada 2026-11-29 03:16

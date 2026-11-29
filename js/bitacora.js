@@ -12,9 +12,28 @@ B.imgs = { membrete: "", pie: "", ofIzq: "", ofDer: "", ofPie: "", logo: "", ver
    Se recuerda en este equipo para la pantalla de acceso (antes de cargar la configuracion). No guarda datos personales. */
 B.marca = function () {
   let c = B.estado && B.estado.config;
-  if (c) { try { localStorage.setItem("b24_marca", JSON.stringify({ appMarca: c.appMarca || "", appTitulo: c.appTitulo || "", appLogo: c.appLogo || "", appLogoCat: c.appLogoCat || "", membreteNormal: c.membreteNormal || "" })); } catch (e) { } }
+  if (c) { try { localStorage.setItem("b24_marca", JSON.stringify({ appMarca: c.appMarca || "", appTitulo: c.appTitulo || "", appLogo: c.appLogo || "", appLogoCat: c.appLogoCat || "", membreteNormal: c.membreteNormal || "", appLeyenda: c.appLeyenda || "", periodo: c.periodo || "", proyecto: c.proyecto || "" })); } catch (e) { } }
   else { try { c = JSON.parse(localStorage.getItem("b24_marca") || "{}") || {}; } catch (e) { c = {}; } }
-  return { marca: String(c.appMarca || "").trim() || "U1·U2", titulo: String(c.appTitulo || "").trim() || "Bitácora S.I.", logo: c.appLogo !== "texto", logoCat: /^[a-z0-9_]+$/.test(c.appLogoCat || "") ? c.appLogoCat : "", memNormal: c.membreteNormal === "si" };
+  return { marca: String(c.appMarca || "").trim() || "U1·U2", titulo: String(c.appTitulo || "").trim() || "Bitácora S.I.", logo: c.appLogo !== "texto", logoCat: /^[a-z0-9_]+$/.test(c.appLogoCat || "") ? c.appLogoCat : "", memNormal: c.membreteNormal === "si",
+    leyenda: String(c.appLeyenda || "").trim() || String(c.periodo || "").trim() || ("Recarga " + (c.proyecto || "24RU1")) };
+};
+/* icono de la pestana (favicon): el logo elegido en Configuracion, centrado en un cuadro de 64 px. Con «solo el nombre» queda el icono original */
+B.favicon = function () {
+  try {
+    const l = document.getElementById("favicon") || document.querySelector('link[rel~="icon"]'); if (!l) return;
+    if (l.dataset.orig == null) l.dataset.orig = l.getAttribute("href") || "";
+    if (!B.marca().logo) { l.removeAttribute("type"); l.href = l.dataset.orig; return; }
+    const im = new Image();
+    im.onload = () => {
+      try {
+        const N = 64, cv = document.createElement("canvas"); cv.width = cv.height = N;
+        const x = cv.getContext("2d"), k = Math.min(N / im.naturalWidth, N / im.naturalHeight), w = im.naturalWidth * k, h = im.naturalHeight * k;
+        x.drawImage(im, (N - w) / 2, (N - h) / 2, w, h);
+        l.type = "image/png"; l.href = cv.toDataURL("image/png");
+      } catch (e) { }
+    };
+    im.src = B.imgUrl("logo");
+  } catch (e) { }
 };
 /* catalogo de logos incluidos (app/img/catalogo): se eligen en Configuracion sin subir archivos */
 B.CATALOGO_LOGOS = [["", "Logos U1 · U2 (por omisión)"], ["cnlv_verde", "CNLV · círculo verde (oficial)"], ["cnlv_gris", "CNLV · gris (oficial)"], ["cnlv_guinda", "CNLV · círculo guinda"], ["cnlv_azul", "CNLV · círculo azul"],
@@ -89,14 +108,20 @@ const U = B.u;
 /* ---------------------------------------------------------------- turnos
    T1 = NOCTURNO 19:00-07:00 (se rotula con la fecha de SALIDA); T2 = DIURNO 07:00-19:00 */
 B.t = {
+  /* TURNO UNICO (Configuracion -> Periodo y turnos): a partir de «turnoUnicoDesde» todo el personal trabaja el T2 de 07:00 a 19:00
+     (lunes a viernes; sabado y domingo descanso salvo cambio de rol). Los turnos anteriores conservan T1 / T2 tal cual. */
+  unico(f) { const c = B.estado?.config || {}; return c.turnoUnico === "si" && String(f || "") >= String(c.turnoUnicoDesde || ""); },
+  // ¿existe el T1 (nocturno) con fecha f? Inicia la tarde del dia anterior: solo si ese dia aun era de dos turnos
+  hayNoche(f) { return !B.t.unico(U.sumar(f, -1)); },
+  turnos(f) { return B.t.hayNoche(f) ? ["T1", "T2"] : ["T2"]; },
   clave(f, t) { return U.dia(f) * 2 + (t === "T2" ? 1 : 0); },
   inicio(f, t) { return t === "T1" ? U.sumar(f, -1) + "T19:00" : f + "T07:00"; },
   fin(f, t) { return t === "T1" ? f + "T07:00" : f + "T19:00"; },
   de(fh) {                       // turno al que pertenece un instante "YYYY-MM-DDTHH:MM"
     const f = fh.slice(0, 10), h = parseInt(fh.slice(11, 13) || "0", 10);
-    if (h < 7) return { f, t: "T1" };
+    if (h < 7) return B.t.hayNoche(f) ? { f, t: "T1" } : { f, t: "T2" };
     if (h < 19) return { f, t: "T2" };
-    return { f: U.sumar(f, 1), t: "T1" };
+    return B.t.hayNoche(U.sumar(f, 1)) ? { f: U.sumar(f, 1), t: "T1" } : { f, t: "T2" };
   },
   actual() { return B.t.de(U.ahoraISO()); },
   fechaHora(f, t, hhmm) {        // hora capturada dentro de un turno -> fecha y hora reales
@@ -199,8 +224,15 @@ B.dom = {
   turnoEfectivo(ini, f) {
     const p = this.persona(ini); if (!p) return "";
     let r = U.ini(p.turno);
+    // turno unico: lunes a viernes T2 (07:00 a 19:00), sabado y domingo DESCANSO. Valen los cambios de rol capturados desde
+    // que inicio el turno unico (un T1 se toma como T2) y los DESCANSO de cualquier fecha
+    const uni = B.t.unico(f), desde = String((B.estado.config || {}).turnoUnicoDesde || "");
+    if (uni && (r === "T1" || r === "T2")) { const dw = U.fecha(f).getDay(); r = dw === 0 || dw === 6 ? "DESCANSO" : "T2"; }
     for (const c of this.idx.cambios)
-      if (U.ini(c.ini) === U.ini(ini) && f >= c.desde && (!c.hasta || f <= c.hasta)) r = U.ini(c.turno);
+      if (U.ini(c.ini) === U.ini(ini) && f >= c.desde && (!c.hasta || f <= c.hasta)) {
+        const ct = U.ini(c.turno);
+        if (!uni) r = ct; else if (ct === "DESCANSO" || String(c.desde) >= desde) r = ct === "T1" ? "T2" : ct;
+      }
     return r;
   },
   personalDelTurno(f, t) { return this.activos().filter(p => this.turnoEfectivo(p.ini, f) === t).map(p => U.ini(p.ini)); },
@@ -860,7 +892,7 @@ B.local = {
   /* ---------------------------------------------------------- API equivalente al servidor */
   async llamar(ruta, b) {
     b = b || {};
-    if (ruta === "info") return { ok: true, proyecto: "24RU1", version: "4.24.2", enRed: false, urls: [], demo: this.sub === "datos_demo", local: true };
+    if (ruta === "info") return { ok: true, proyecto: "24RU1", version: "4.25", enRed: false, urls: [], demo: this.sub === "datos_demo", local: true };
     if (ruta === "login") return this.login(b);
     if (ruta === "imagenes") { const im = (await this.leer("imagenes")) || {}; return { ok: true, membrete: im.membrete || "", pie: im.pie || "", ofIzq: im.ofIzq || "", ofDer: im.ofDer || "", ofPie: im.ofPie || "", logo: im.logo || "", ver: im.ver || "" }; }
     if (!this.sesion) this.sesion = this.leeSesion();
@@ -2597,7 +2629,7 @@ const T = () => B.app.trabajo;
 const yo = () => B.usuario.ini;
 
 function cab(ico, color, titulo, sub, acciones, tour) {
-  return `<div class="tarjeta-cab" ${tour ? `data-tour="${tour}"` : ""}><div class="ico-tarjeta ${color}">${B.ico(ico)}</div><div><h2>${titulo}</h2>${sub ? `<p>${sub}</p>` : ""}</div>${acciones ? `<div class="acciones">${acciones}</div>` : ""}</div>`;
+  return `<div class="tarjeta-cab" ${tour ? `data-tour="${tour}"` : ""}><div class="ico-tarjeta ${color}${/^img:/.test(ico) ? " img" : ""}">${/^img:/.test(ico) ? `<img src="${ico.slice(4)}" alt="">` : B.ico(ico)}</div><div><h2>${titulo}</h2>${sub ? `<p>${sub}</p>` : ""}</div>${acciones ? `<div class="acciones">${acciones}</div>` : ""}</div>`;
 }
 async function ejecutar(fn, ok) {
   try { const r = await fn(); await B.app.refrescar(); if (ok) ui.toast(typeof ok === "function" ? ok(r) : ok, "ok"); return r; }
@@ -4499,6 +4531,8 @@ V.config = {
           ${fh("inicio", "Inicio del periodo")}${fh("fin", "Fin del periodo (vacío = sin fecha de término)")}
           ${campo("inactividadMin", "Cerrar sesión tras (minutos sin uso)", "number")}<div></div>
           ${campo("t1Nombre", "Turno T1 - nombre")}${campo("t1Horario", "Turno T1 - horario")}${campo("t2Nombre", "Turno T2 - nombre")}${campo("t2Horario", "Turno T2 - horario")}</div>
+        <div class="grid2"><div class="campo"><label>Turnos de trabajo</label><select class="inp" data-k="turnoUnico" id="cfgTU"><option value="">Dos turnos: T1 nocturno y T2 diurno</option><option value="si" ${cf.turnoUnico === "si" ? "selected" : ""}>Un solo turno: todos de 07:00 a 19:00</option></select></div>
+          ${campo("turnoUnicoDesde", "Turno único a partir del día", "date", "Desde ese día todo el personal pasa al rol normal (T2, lunes a viernes; sábado y domingo descanso). Los turnos anteriores no cambian. Para volver a 2 turnos elige «Dos turnos».")}</div>
         ${cab("escudo", "v", "Rangos de referencia en espacios confinados", "Ajustar a su procedimiento. Las lecturas fuera de rango se marcan en rojo.")}
         <div class="grid3">${campo("o2Min", "O2 mínimo (%)", "number")}${campo("o2Max", "O2 máximo (%)", "number")}${campo("lelMax", "LEL máximo (%)", "number")}${campo("coMax", "CO máximo (ppm)", "number")}${campo("h2sMax", "H2S máximo (ppm)", "number")}</div>
         ${cab("reloj", "d", "Horas extra - referencia del conteo automático")}
@@ -4515,8 +4549,9 @@ V.config = {
         <div class="campo"><label>Imagen de pie de página del oficio</label><select class="inp" data-k="ofPie"><option value="">Mostrar la imagen de pie de página</option><option value="no" ${cf.ofPie === "no" ? "selected" : ""}>Sin imagen de pie (solo las notas)</option></select></div>
         <div style="display:flex;justify-content:flex-end"><button class="btn verde" id="gCfg">${B.ico("ok")} Guardar configuración</button></div></div>
       <div class="c5">
-        <div class="tarjeta">${cab("estrella", "a", "Nombre y logo de la app", "Para operación normal o para cada recarga (ej. 21RU2). Se ve en el menú, la pestaña del navegador, la pantalla de acceso y el celular. Se aplica al tocar «Guardar configuración».")}
+        <div class="tarjeta">${cab("img:img/catalogo/cnlv_verde.png", "a", "Nombre y logo de la app", "Para operación normal o para cada recarga (ej. 21RU2). Se ve en el menú, la pestaña del navegador, la pantalla de acceso y el celular. Se aplica al tocar «Guardar configuración».")}
           <div class="grid2">${campo("appMarca", "Nombre corto (recuadro del menú)", "text", "Vacío = U1·U2. Ej. 21RU2")}${campo("appTitulo", "Nombre de la app", "text", "Vacío = Bitácora S.I.")}</div>
+          ${campo("appLeyenda", "Leyenda debajo del nombre (menú)", "text", "Vacío = el nombre del periodo («" + U.esc(B.t.periodo()) + "»). Ej. Operación normal U1 · U2")}
           <div class="campo"><label>En el menú mostrar</label><select class="inp" data-k="appLogo"><option value="">El logo (imagen de abajo)</option><option value="texto" ${cf.appLogo === "texto" ? "selected" : ""}>Solo el nombre corto, sin imagen</option></select></div>
           <div class="campo"><label>Logo del catálogo incluido</label><select class="inp" data-k="appLogoCat" id="cfgLogoCat">${B.CATALOGO_LOGOS.map(([k, n]) => `<option value="${k}"${(cf.appLogoCat || "") === k ? " selected" : ""}>${n}</option>`).join("")}</select>
             <div style="display:flex;gap:10px;align-items:center;margin-top:8px"><img id="cfgLogoPrev" src="img/${cf.appLogoCat ? "catalogo/" + U.esc(cf.appLogoCat) : "logo"}.png" alt="" style="height:44px;max-width:140px;object-fit:contain"><span class="ayuda">Vista previa. Un logo subido abajo («Cambiar…») tiene prioridad sobre el del catálogo.</span></div></div>
@@ -4547,9 +4582,13 @@ V.config = {
       c.querySelectorAll("[data-fh]").forEach(i => { const hh = U.hora24(c.querySelector(`[data-fhh="${i.dataset.fh}"]`).value) || "00:00"; n[i.dataset.fh] = i.value ? i.value + "T" + hh : ""; });
       if (!n.inicio || (n.fin && n.fin <= n.inicio)) { ui.toast("Revisa las fechas: el inicio es obligatorio y el fin (si lo capturas) debe ser posterior.", "error"); return; }
       if (!n.periodo) n.periodo = "Recarga " + (n.proyecto || "");
+      if (n.turnoUnico === "si" && !/^\d{4}-\d{2}-\d{2}$/.test(n.turnoUnicoDesde || "")) { ui.toast("Elige a partir de qué día aplica el turno único.", "error"); return; }
+      if (n.turnoUnico === "si" && cf.turnoUnico !== "si" && !(await ui.confirmar(`A partir del <b>${U.esc(U.larga(n.turnoUnicoDesde))}</b> todo el personal pasa a un <b>solo turno de 07:00 a 19:00</b> (lunes a viernes; sábado y domingo descanso, salvo cambios de rol).<br><br>Ya no aparecerá el turno nocturno T1 en esas fechas. Los turnos anteriores conservan su información. Puedes regresar a dos turnos cuando quieras.`, "Activar turno único", "Activar turno único"))) return;
       await ejecutar(() => B.api.op("config", "guardar", { config: n }), "Configuración guardada.");
       // nombre y logo de la app: se ven al momento en el menu y la pestana
-      try { const MC = B.marca(), m = document.querySelector(".marca"); document.title = MC.titulo + " · " + MC.marca + " · Seguridad Industrial";
+      try { B.app.cambiarTrabajo(B.app.trabajo.f, B.app.trabajo.t); } catch (x) { }
+      try { const MC = B.marca(), m = document.querySelector(".marca"); document.title = MC.titulo + " · " + MC.marca + " · Seguridad Industrial"; B.favicon();
+        const ly = m && m.querySelector("span"); if (ly) ly.textContent = MC.leyenda + (B.estado.servidor.demo ? " · DEMO" : "");
         if (m) { const l = m.querySelector(".marca-logo"); if (l) l.outerHTML = MC.logo ? `<div class="marca-logo img" title="${U.esc(MC.marca)}"><img src="${B.imgUrl("logo")}" alt="${U.esc(MC.marca)}"></div>` : `<div class="marca-logo">${U.esc(MC.marca)}</div>`; const b = m.querySelector("b"); if (b) b.textContent = MC.titulo; } } catch (x) { }
     };
     const lc = c.querySelector("#cfgLogoCat"); if (lc) lc.onchange = () => { c.querySelector("#cfgLogoPrev").src = "img/" + (lc.value ? "catalogo/" + lc.value : "logo") + ".png"; };
@@ -4764,7 +4803,7 @@ V.horasextra = {
         sup ? `<div class="campo" style="margin:0;min-width:260px"><input class="inp" id="hQuien" value="${U.esc(ini + " - " + D.nombre(ini))}" placeholder="Capturar como…"></div>` : "")}
         <div class="fila he-fila">
           <div class="campo" style="max-width:170px"><label>Fecha del turno</label><input class="inp" type="date" id="hF" value="${f}"></div>
-          <div class="campo" style="max-width:220px"><label>Turno</label>${ui.seg("tur", ["T1", "T2"], t)}</div>
+          <div class="campo" style="max-width:220px"><label>Turno</label>${ui.seg("tur", B.t.turnos(f), t)}</div>
         </div>
         <p class="muted peque" style="margin:-6px 0 12px">${t} ${U.esc(B.t.nombre(t))} · ${U.esc(B.t.horario(t))}${t === "T1" ? " · el T1 lleva la fecha del día en que SALES" : ""}</p>
         ${doble && ult.length ? `<div class="aviso d" data-tour="he-repetir" style="margin-bottom:12px">${B.ico("reutilizar")}<div style="flex:1"><b>¿Fue igual que tu registro anterior?</b> ${U.diaSemana(ult[0].fecha)} ${U.cortaDM(ult[0].fecha)} ${ult[0].turno}: ${U.esc(resUlt)} · ${U.fmtNum(ult.reduce((n, x) => n + (U.num(x.he) || 0), 0))} h
@@ -5245,8 +5284,16 @@ B.hoja = {
     const K = B.t.clave(f, t);
     return (B.estado.hojas || []).filter(h => B.t.clave(h.fecha, h.turno) < K && (!mismoTurno || h.turno === t)).sort((a, b) => B.t.clave(b.fecha, b.turno) - B.t.clave(a.fecha, a.turno))[0] || null;
   },
-  // fecha que se imprime: el turno nocturno (T1) inicia la tarde del dia anterior a su fecha de reporte
-  fechaHoja(f, t) { return t === "T1" ? U.sumar(f, -1) : f; },
+  // fecha que se imprime: la fecha del turno. El nocturno (T1) lleva la fecha del dia en que SALE (entra el 28 a las 19:00 -> hoja del 29),
+  // asi los contadores de dias avanzan al cambio de turno de las 19:00 (antes de la v4.25 ponia la fecha de entrada)
+  fechaHoja(f, t) { return f; },
+  CONTADORES: [["isa", "n"], ["cisa", "n"], ["sif", "n"], ["u1", "dias"], ["u2", "dias"]],
+  // suma «dias» a los contadores numericos (ISA, CISA, SIF y dias de las unidades); los que no son numero se respetan
+  avanzar(h, dias) {
+    if (!dias) return 0; let n = 0;
+    for (const [a, b] of this.CONTADORES) { const v = h[a] && String(h[a][b] ?? "").trim(); if (v && /^\d+$/.test(v) && +v + dias >= 0) { h[a][b] = String(+v + dias); n++; } }
+    return n;
+  },
   presentesInis(f, t) {
     const D = B.dom, pres = D.presentes(f, t);
     return [...pres.keys()];
@@ -5303,9 +5350,7 @@ B.hoja = {
     h.sup = n.sup; h.supAuto = true;
     h._mismo = m ? B.t.corto(m.fecha, m.turno) : "";
     const dias = U.dia(n.fechaHoja) - U.dia(a.fechaHoja || this.fechaHoja(a.fecha, a.turno));
-    const mas = v => (String(v).trim() !== "" && /^\d+$/.test(String(v).trim()) && dias > 0) ? String(+v + dias) : v;
-    for (const k of ["isa", "cisa", "sif"]) if (h[k]) h[k].n = mas(h[k].n);
-    for (const k of ["u1", "u2"]) if (h[k]) h[k].dias = mas(h[k].dias);
+    if (dias > 0) this.avanzar(h, dias);
     h._arrastrada = B.t.corto(a.fecha, a.turno);
     return h;
   },
@@ -5362,7 +5407,7 @@ B.hoja = {
     const ind = (et, quien, sig, o) => `<tr><td class="sb"><b>DÍAS SIN ACCIDENTES INDICADOR</b> (${quien})</td><td class="sb"><b>${sig}: ${e(o.n)}</b>${o.d ? " (" + e(o.d) + ")" : ""}</td></tr>`;
     const rie = (l, v) => { const r = this.RIESGO[v]; return r ? `<td class="c b mini" style="background:${r[1]};color:${r[2]}">${l}: ${r[0]}</td>` : `<td class="c b mini g">${l}</td>`; };
     const pet = (h.petar || []).filter(p => this.petarOn(p)), anP = pet.length ? (100 / pet.length).toFixed(2) + "%" : "100%";
-    const uni = (u) => `<table class="in"><tr><td class="et">${e(u.etq)}:</td><td class="c b">${e(u.dias)}</td><td class="c b mini">${e(u.x1)}</td>${rie("P", u.rp)}${rie("A", u.ra)}</tr>
+    const uni = (u) => `<table class="in uni"><colgroup><col style="width:33%"><col style="width:20%"><col style="width:15%"><col style="width:16%"><col style="width:16%"></colgroup><tr><td class="et">${e(u.etq)}:</td><td class="c b">${e(u.dias)}</td><td class="c b mini">${e(u.x1)}</td>${rie("P", u.rp)}${rie("A", u.ra)}</tr>
       <tr><td class="et">Modo de Operación COA:</td><td class="c b">${e(u.modo)}</td><td class="c b mini">${e(u.x2)}</td><td class="c b mini" colspan="2">${e(u.y2)}</td></tr>
       <tr><td class="et">Potencia Eléctrica:</td><td class="c">${e(u.pot)}</td><td class="c b mini">${e(u.x3)}</td><td class="c b mini" colspan="2">${e(u.y3)}</td></tr></table>`;
     const izq = [...(h.agenda || []).filter(x => String(x).trim()),
@@ -5386,6 +5431,7 @@ B.hoja = {
     .fe td { border-left: 0; border-right: 0; font-size: 10.5pt; font-weight: 700; } .just { text-align: justify; }
     .sb { border: 0; padding: 0 4px; font-size: 8pt; } table.sinb, table.sinb td { border: 0; }
     table.in td, table.in th { font-size: 8pt; } table.in { border: 0; } .et { font-weight: 700; font-size: 9pt; } .mini { font-size: 7.5pt; width: 14%; white-space: nowrap; }
+    table.uni { table-layout: fixed; } table.uni td { height: 0.21in; white-space: nowrap; overflow: hidden; } table.uni .mini { width: auto; }
     .dosis { table-layout: fixed; } .dosis td { text-align: center; font-size: 7.6pt; line-height: 1.35; width: ${anP}; overflow-wrap: anywhere; } .dosis .z td { font-weight: 700; font-size: 7pt; }
     .tres > tbody > tr > td, .dos > tbody > tr > td { padding: 0; vertical-align: top; border-top: 0; }
     .num { width: 0.26in; text-align: center; font-weight: 700; font-size: 6.5pt; } .agenda td { height: 0.27in; font-size: 8pt; }
@@ -5414,7 +5460,11 @@ B.hoja = {
     </div>
     <script>
       // si la hoja rebasa una pagina carta, se reduce para que quepa completa
-      function ajustar() { var c = document.getElementById("hoja"); c.style.zoom = ""; var disp = 10.38 * 96, h = c.scrollHeight; if (h > disp) c.style.zoom = Math.max(0.6, disp / h * 0.985).toFixed(3); }
+      // Unidad 1 y Unidad 2 con renglones iguales: el texto que no cabe en su celda se reduce (en lugar de partirse en dos lineas)
+      // y la misma celda de las dos unidades queda con el mismo tamano de letra
+      function encajar() { var l = document.querySelectorAll("table.uni td"), m = {}; for (var i = 0; i < l.length; i++) { var td = l[i], fs = parseFloat(getComputedStyle(td).fontSize), n = 0, k = td.parentNode.rowIndex + "-" + td.cellIndex; while (td.scrollWidth > td.clientWidth + 0.5 && fs > 5 && n++ < 40) { fs -= 0.25; td.style.fontSize = fs + "px"; } m[k] = Math.min(m[k] || 99, fs); }
+        for (var j = 0; j < l.length; j++) { var c = l[j], f = m[c.parentNode.rowIndex + "-" + c.cellIndex]; if (f < parseFloat(getComputedStyle(c).fontSize)) c.style.fontSize = f + "px"; } }
+      function ajustar() { encajar(); var c = document.getElementById("hoja"); c.style.zoom = ""; var disp = 10.38 * 96, h = c.scrollHeight; if (h > disp) c.style.zoom = Math.max(0.6, disp / h * 0.985).toFixed(3); }
       if (document.readyState === "complete") ajustar(); else window.addEventListener("load", ajustar);
     </script>`;
     return `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Hoja de asignación de actividades</title><style>${css}</style></head><body>${html}</body></html>`;
@@ -5514,6 +5564,13 @@ V.hoja = {
     const cambio = U.debounce(pintar, 350);
     // volver a dibujar SIN que la pagina salte al inicio (al agregar o quitar renglones)
     const rer = foco => { const y = window.scrollY; B.app.render(); window.scrollTo(0, y); if (foco) { const l = document.querySelectorAll(`[data-h^="${foco}."]`), i = l[l.length - 1]; if (i) i.focus({ preventScroll: true }); } };
+    const fhIn = c.querySelector('[data-h="fechaHoja"]');
+    if (fhIn) fhIn.addEventListener("change", () => {
+      const ant = h._fhAnt || fhIn.defaultValue, nv = fhIn.value; if (!ant || !nv || ant === nv) return;
+      const d = U.dia(nv) - U.dia(ant), n = H.avanzar(h, d); h._fhAnt = nv;
+      if (n) { for (const [a, b] of H.CONTADORES) { const x = c.querySelector(`[data-h="${a}.${b}"]`); if (x) x.value = h[a][b]; } cambio();
+        ui.toast(`Contadores de días ajustados ${d > 0 ? "+" : ""}${d} (ISA, CISA, SIF y días de las unidades). Revísalos antes de guardar.`, "ok", 6000); }
+    });
     c.querySelectorAll("[data-h]").forEach(i => i.addEventListener("input", () => { poner(i.dataset.h, i.value); if (i.dataset.h === "sitio" || i.dataset.h === "espec") h.persAuto = false; if (i.dataset.h === "sup") h.supAuto = false; cambio(); }));
     c.querySelectorAll("[data-add]").forEach(b => b.onclick = () => { (h[b.dataset.add] = h[b.dataset.add] || []).push(b.dataset.obj ? { c: "", i: "", v: "" } : ""); rer(b.dataset.add); });
     c.querySelectorAll("[data-pon]").forEach(x => x.onchange = () => { h.petar[+x.dataset.pon].on = x.checked; rer(); });
@@ -5536,7 +5593,7 @@ V.hoja = {
       }
       if (n) rer(); ui.toast(n ? n + " vigilancia(s) agregadas a INOP's de Unidad 1; muévelas o completa el vencimiento si hace falta." : "No hay vigilancias activas nuevas por agregar.", n ? "ok" : "");
     };
-    const limpia = () => { const x = JSON.parse(JSON.stringify(h)); delete x._arrastrada; delete x._mismo; return x; };
+    const limpia = () => { const x = JSON.parse(JSON.stringify(h)); delete x._arrastrada; delete x._mismo; delete x._fhAnt; return x; };
     c.querySelectorAll("[data-edlibre]").forEach(b => b.onclick = () => V.actividades.editarLibre(+b.dataset.edlibre));
     c.querySelectorAll("[data-edact]").forEach(b => b.onclick = () => B.editarActividad(+b.dataset.edact));
     const lActs = c.querySelector("#hjActs");
@@ -11421,7 +11478,7 @@ B.vistas = B.vistas || {};
 B.app = {
   trabajo: null,
   ruta: "inicio",
-  info: {}, VERSION: "4.24.2", servidorViejo: false,
+  info: {}, VERSION: "4.25", servidorViejo: false,
 
   async iniciar() {
     if (B.modoLocal) return this.iniciarLocal();
@@ -11588,6 +11645,7 @@ B.app = {
     if (B.vistas.oficio) { B.vistas.oficio.ini = null; B.vistas.oficio.lunes = null; B.vistas.oficio.aj = {}; }
     const guardado = JSON.parse(sessionStorage.getItem("b_trabajo") || "null");
     this.trabajo = guardado || B.t.actual();
+    if (this.trabajo.t === "T1" && !B.t.hayNoche(this.trabajo.f)) this.trabajo = { f: this.trabajo.f, t: "T2" };      // turno unico
     const sup = B.dom.esSup(), u = B.usuario;
     const enlaces = [
       ["MI TURNO", [["inicio", "Inicio", "inicio"], ["actividades", "Mis actividades", "lista"], ["horasextra", sup ? "Horas extra (captura)" : "Mis horas extra", "calendario"], ["espacios", "Espacios confinados", "escudo"], ["monitoreo", "Monitoreo de E.C.", "reloj"],
@@ -11606,10 +11664,10 @@ B.app = {
     document.getElementById("raiz").innerHTML = `
       <div class="app">
         <aside class="lateral" data-tour="menu">
-          <div class="marca">${MC.logo ? `<div class="marca-logo img" title="${U.esc(MC.marca)}"><img src="${B.imgUrl("logo")}" alt="${U.esc(MC.marca)}"></div>` : `<div class="marca-logo">${U.esc(MC.marca)}</div>`}<div><b>${U.esc(MC.titulo)}</b><span>${U.esc(B.t.periodo())}${B.estado.servidor.demo ? " · DEMO" : ""}</span></div></div>
+          <div class="marca">${MC.logo ? `<div class="marca-logo img" title="${U.esc(MC.marca)}"><img src="${B.imgUrl("logo")}" alt="${U.esc(MC.marca)}"></div>` : `<div class="marca-logo">${U.esc(MC.marca)}</div>`}<div><b>${U.esc(MC.titulo)}</b><span>${U.esc(MC.leyenda)}${B.estado.servidor.demo ? " · DEMO" : ""}</span></div></div>
           <nav class="nav">${enlaces.map(([g, ls]) => `<div class="nav-grupo">${g}</div>` + ls.map(([r, t, i]) =>
             `<a href="#/${r}" data-r="${r}" data-tour="nav-${r}">${B.ico(i)}<span>${t}</span>${r === "celular" ? '<span class="contador oculto" id="cntCel"></span>' : ""}${r === "monitoreo" ? '<span class="contador oculto" id="cntMon"></span>' : ""}${r === "tarjetas" ? '<span class="contador oculto" id="cntTarj"></span>' : ""}${r === "procedimientos" ? '<span class="contador oculto" id="cntProc"></span>' : ""}${r === "pendientes" ? '<span class="contador oculto" id="cntPend"></span>' : ""}</a>`).join("")).join("")}</nav>
-          <div class="lateral-pie">${sup ? (u.admin ? "Administrador" : "Supervisor") : u.esp ? "Técnico especializado" : "Técnico"} · ${U.esc(u.ini)}<br>${B.modoMovil ? "Datos guardados en este celular" : "Datos guardados en la PC servidor"} · v${U.esc((this.info && this.info.version) || "4.24.2")}</div>
+          <div class="lateral-pie">${sup ? (u.admin ? "Administrador" : "Supervisor") : u.esp ? "Técnico especializado" : "Técnico"} · ${U.esc(u.ini)}<br>${B.modoMovil ? "Datos guardados en este celular" : "Datos guardados en la PC servidor"} · v${U.esc((this.info && this.info.version) || "4.25")}</div>
         </aside>
         <div class="principal">
           <header class="barra">
@@ -11630,6 +11688,8 @@ B.app = {
         </div>
       </div>`;
     this.pintarTurno();
+    this.selTurnos();
+    if (!B.modoLocal || B.modoMovil) B.favicon();
     document.getElementById("selFecha").onchange = e => { if (e.target.value) this.cambiarTrabajo(e.target.value, this.trabajo.t); };
     B.ui.activarSeg(document.querySelector(".turno-sel"), (s, v) => this.cambiarTrabajo(this.trabajo.f, v));
     document.getElementById("bAvatar").onclick = e => { e.stopPropagation(); this.menuUsuario(); };
@@ -11654,11 +11714,15 @@ B.app = {
     if (tourPend && B.tour) setTimeout(() => B.tour.ofrecer(tourPend), 700);
   },
 
+  // turno unico: el boton T1 solo aparece en las fechas que todavia tienen turno nocturno
+  selTurnos() { const f = this.trabajo.f; document.querySelectorAll('.turno-sel .seg button').forEach(b => { if (b.dataset.v === "T1") b.style.display = B.t.hayNoche(f) ? "" : "none"; }); },
   cambiarTrabajo(f, t) {
+    if (t === "T1" && !B.t.hayNoche(f)) t = "T2";
     this.trabajo = { f, t };
     sessionStorage.setItem("b_trabajo", JSON.stringify(this.trabajo));
     const sf = document.getElementById("selFecha"); if (sf && sf.value !== f) sf.value = f;
     document.querySelectorAll('.turno-sel .seg button').forEach(b => b.classList.toggle("on", b.dataset.v === t));
+    this.selTurnos();
     this.pintarTurno();
     this.render();
   },
