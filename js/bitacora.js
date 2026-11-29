@@ -12,11 +12,15 @@ B.imgs = { membrete: "", pie: "", ofIzq: "", ofDer: "", ofPie: "", logo: "", ver
    Se recuerda en este equipo para la pantalla de acceso (antes de cargar la configuracion). No guarda datos personales. */
 B.marca = function () {
   let c = B.estado && B.estado.config;
-  if (c) { try { localStorage.setItem("b24_marca", JSON.stringify({ appMarca: c.appMarca || "", appTitulo: c.appTitulo || "", appLogo: c.appLogo || "", membreteNormal: c.membreteNormal || "" })); } catch (e) { } }
+  if (c) { try { localStorage.setItem("b24_marca", JSON.stringify({ appMarca: c.appMarca || "", appTitulo: c.appTitulo || "", appLogo: c.appLogo || "", appLogoCat: c.appLogoCat || "", membreteNormal: c.membreteNormal || "" })); } catch (e) { } }
   else { try { c = JSON.parse(localStorage.getItem("b24_marca") || "{}") || {}; } catch (e) { c = {}; } }
-  return { marca: String(c.appMarca || "").trim() || "U1·U2", titulo: String(c.appTitulo || "").trim() || "Bitácora S.I.", logo: c.appLogo !== "texto", memNormal: c.membreteNormal === "si" };
+  return { marca: String(c.appMarca || "").trim() || "U1·U2", titulo: String(c.appTitulo || "").trim() || "Bitácora S.I.", logo: c.appLogo !== "texto", logoCat: /^[a-z0-9_]+$/.test(c.appLogoCat || "") ? c.appLogoCat : "", memNormal: c.membreteNormal === "si" };
 };
-B.imgUrl = tipo => B.imgs[tipo] || new URL("img/" + (tipo === "membrete" && B.marca().memNormal ? "membrete_normal" : tipo) + ".png", location.href).href;
+/* catalogo de logos incluidos (app/img/catalogo): se eligen en Configuracion sin subir archivos */
+B.CATALOGO_LOGOS = [["", "Logos U1 · U2 (por omisión)"], ["cnlv_verde", "CNLV · círculo verde (oficial)"], ["cnlv_gris", "CNLV · gris (oficial)"], ["cnlv_guinda", "CNLV · círculo guinda"], ["cnlv_azul", "CNLV · círculo azul"],
+  ["cnlv_naranja", "CNLV · círculo naranja"], ["cnlv_dorado", "CNLV · círculo dorado"], ["cnlv_guinda_linea", "CNLV · guinda"], ["cnlv_azul_linea", "CNLV · azul"], ["cnlv_naranja_linea", "CNLV · naranja"],
+  ["cnlv_dorado_linea", "CNLV · dorado"], ["unidad1", "Unidad 1"], ["unidad2", "Unidad 2"]];
+B.imgUrl = tipo => B.imgs[tipo] || (tipo === "logo" && B.marca().logoCat ? new URL("img/catalogo/" + B.marca().logoCat + ".png", location.href).href : null) || new URL("img/" + (tipo === "membrete" && B.marca().memNormal ? "membrete_normal" : tipo) + ".png", location.href).href;
 B.cargarImagenes = async function (ver) {
   if (ver !== undefined && ver === B.imgs.ver) return;
   try {
@@ -856,7 +860,7 @@ B.local = {
   /* ---------------------------------------------------------- API equivalente al servidor */
   async llamar(ruta, b) {
     b = b || {};
-    if (ruta === "info") return { ok: true, proyecto: "24RU1", version: "4.24.1", enRed: false, urls: [], demo: this.sub === "datos_demo", local: true };
+    if (ruta === "info") return { ok: true, proyecto: "24RU1", version: "4.24.2", enRed: false, urls: [], demo: this.sub === "datos_demo", local: true };
     if (ruta === "login") return this.login(b);
     if (ruta === "imagenes") { const im = (await this.leer("imagenes")) || {}; return { ok: true, membrete: im.membrete || "", pie: im.pie || "", ofIzq: im.ofIzq || "", ofDer: im.ofDer || "", ofPie: im.ofPie || "", logo: im.logo || "", ver: im.ver || "" }; }
     if (!this.sesion) this.sesion = this.leeSesion();
@@ -4514,6 +4518,8 @@ V.config = {
         <div class="tarjeta">${cab("estrella", "a", "Nombre y logo de la app", "Para operación normal o para cada recarga (ej. 21RU2). Se ve en el menú, la pestaña del navegador, la pantalla de acceso y el celular. Se aplica al tocar «Guardar configuración».")}
           <div class="grid2">${campo("appMarca", "Nombre corto (recuadro del menú)", "text", "Vacío = U1·U2. Ej. 21RU2")}${campo("appTitulo", "Nombre de la app", "text", "Vacío = Bitácora S.I.")}</div>
           <div class="campo"><label>En el menú mostrar</label><select class="inp" data-k="appLogo"><option value="">El logo (imagen de abajo)</option><option value="texto" ${cf.appLogo === "texto" ? "selected" : ""}>Solo el nombre corto, sin imagen</option></select></div>
+          <div class="campo"><label>Logo del catálogo incluido</label><select class="inp" data-k="appLogoCat" id="cfgLogoCat">${B.CATALOGO_LOGOS.map(([k, n]) => `<option value="${k}"${(cf.appLogoCat || "") === k ? " selected" : ""}>${n}</option>`).join("")}</select>
+            <div style="display:flex;gap:10px;align-items:center;margin-top:8px"><img id="cfgLogoPrev" src="img/${cf.appLogoCat ? "catalogo/" + U.esc(cf.appLogoCat) : "logo"}.png" alt="" style="height:44px;max-width:140px;object-fit:contain"><span class="ayuda">Vista previa. Un logo subido abajo («Cambiar…») tiene prioridad sobre el del catálogo.</span></div></div>
           ${tarjetaImg("logo")}
           <div class="campo"><label>Membrete de los reportes y la pantalla de acceso</label><select class="inp" data-k="membreteNormal"><option value="">Original incluido (recarga 24RU1)</option><option value="si" ${cf.membreteNormal === "si" ? "selected" : ""}>Operación normal (logos U1 · U2)</option></select>
             <span class="ayuda">Si subes un membrete personalizado (tarjeta de abajo), ese tiene prioridad. Para la siguiente recarga puedes subir su membrete con los logos oficiales.</span></div></div>
@@ -4542,7 +4548,11 @@ V.config = {
       if (!n.inicio || (n.fin && n.fin <= n.inicio)) { ui.toast("Revisa las fechas: el inicio es obligatorio y el fin (si lo capturas) debe ser posterior.", "error"); return; }
       if (!n.periodo) n.periodo = "Recarga " + (n.proyecto || "");
       await ejecutar(() => B.api.op("config", "guardar", { config: n }), "Configuración guardada.");
+      // nombre y logo de la app: se ven al momento en el menu y la pestana
+      try { const MC = B.marca(), m = document.querySelector(".marca"); document.title = MC.titulo + " · " + MC.marca + " · Seguridad Industrial";
+        if (m) { const l = m.querySelector(".marca-logo"); if (l) l.outerHTML = MC.logo ? `<div class="marca-logo img" title="${U.esc(MC.marca)}"><img src="${B.imgUrl("logo")}" alt="${U.esc(MC.marca)}"></div>` : `<div class="marca-logo">${U.esc(MC.marca)}</div>`; const b = m.querySelector("b"); if (b) b.textContent = MC.titulo; } } catch (x) { }
     };
+    const lc = c.querySelector("#cfgLogoCat"); if (lc) lc.onchange = () => { c.querySelector("#cfgLogoPrev").src = "img/" + (lc.value ? "catalogo/" + lc.value : "logo") + ".png"; };
     c.querySelectorAll("[data-img]").forEach(inp => inp.onchange = async e => {
       const f = e.target.files[0]; if (!f) return;
       if (!/^image\/(png|jpeg)$/.test(f.type)) { ui.toast("Usa una imagen PNG o JPG.", "error"); return; }
@@ -11411,7 +11421,7 @@ B.vistas = B.vistas || {};
 B.app = {
   trabajo: null,
   ruta: "inicio",
-  info: {}, VERSION: "4.24.1", servidorViejo: false,
+  info: {}, VERSION: "4.24.2", servidorViejo: false,
 
   async iniciar() {
     if (B.modoLocal) return this.iniciarLocal();
@@ -11599,7 +11609,7 @@ B.app = {
           <div class="marca">${MC.logo ? `<div class="marca-logo img" title="${U.esc(MC.marca)}"><img src="${B.imgUrl("logo")}" alt="${U.esc(MC.marca)}"></div>` : `<div class="marca-logo">${U.esc(MC.marca)}</div>`}<div><b>${U.esc(MC.titulo)}</b><span>${U.esc(B.t.periodo())}${B.estado.servidor.demo ? " · DEMO" : ""}</span></div></div>
           <nav class="nav">${enlaces.map(([g, ls]) => `<div class="nav-grupo">${g}</div>` + ls.map(([r, t, i]) =>
             `<a href="#/${r}" data-r="${r}" data-tour="nav-${r}">${B.ico(i)}<span>${t}</span>${r === "celular" ? '<span class="contador oculto" id="cntCel"></span>' : ""}${r === "monitoreo" ? '<span class="contador oculto" id="cntMon"></span>' : ""}${r === "tarjetas" ? '<span class="contador oculto" id="cntTarj"></span>' : ""}${r === "procedimientos" ? '<span class="contador oculto" id="cntProc"></span>' : ""}${r === "pendientes" ? '<span class="contador oculto" id="cntPend"></span>' : ""}</a>`).join("")).join("")}</nav>
-          <div class="lateral-pie">${sup ? (u.admin ? "Administrador" : "Supervisor") : u.esp ? "Técnico especializado" : "Técnico"} · ${U.esc(u.ini)}<br>${B.modoMovil ? "Datos guardados en este celular" : "Datos guardados en la PC servidor"} · v${U.esc((this.info && this.info.version) || "4.24.1")}</div>
+          <div class="lateral-pie">${sup ? (u.admin ? "Administrador" : "Supervisor") : u.esp ? "Técnico especializado" : "Técnico"} · ${U.esc(u.ini)}<br>${B.modoMovil ? "Datos guardados en este celular" : "Datos guardados en la PC servidor"} · v${U.esc((this.info && this.info.version) || "4.24.2")}</div>
         </aside>
         <div class="principal">
           <header class="barra">
