@@ -892,7 +892,7 @@ B.local = {
   /* ---------------------------------------------------------- API equivalente al servidor */
   async llamar(ruta, b) {
     b = b || {};
-    if (ruta === "info") return { ok: true, proyecto: "24RU1", version: "4.25", enRed: false, urls: [], demo: this.sub === "datos_demo", local: true };
+    if (ruta === "info") return { ok: true, proyecto: "24RU1", version: "4.25.1", enRed: false, urls: [], demo: this.sub === "datos_demo", local: true };
     if (ruta === "login") return this.login(b);
     if (ruta === "imagenes") { const im = (await this.leer("imagenes")) || {}; return { ok: true, membrete: im.membrete || "", pie: im.pie || "", ofIzq: im.ofIzq || "", ofDer: im.ofDer || "", ofPie: im.ofPie || "", logo: im.logo || "", ver: im.ver || "" }; }
     if (!this.sesion) this.sesion = this.leeSesion();
@@ -2303,12 +2303,18 @@ B.rep.ecEstado = function (e) {
   return e.noLib ? "NO LIBERADO (sin número)" : "LIBERADO " + (e.lib ? U.fh(e.lib) : U.corta(e.fecha)) + (e.nlNum ? " · antes no liberado" : "") + (e.cierre ? " · CERRADO " + U.fh(e.cierre) + (e.cerro ? " (" + U.esc(e.cerro) + ")" : "") : " · SIGUE LIBERADO");
 };
 // Reporte de monitoreos: cada espacio con todas sus lecturas (liberacion, monitoreos y pruebas), en el rango de fechas
-B.rep.ecMonitoreos = function (lista, d1, d2, titulo) {
+/* Logo de la unidad (Unidad 1 / Unidad 2) arriba a la derecha del titulo, en los reportes filtrados a una sola unidad.
+   No ocupa lugar: no cambia el acomodo ni la numeracion del reporte. */
+B.rep.logoUni = function (uni) {
+  if (uni !== "U1" && uni !== "U2") return "";
+  return `<div style="position:relative;height:0"><img src="${new URL("img/catalogo/unidad" + uni.slice(1) + ".png", location.href).href}" alt="${uni}" style="position:absolute;right:0;top:-0.06in;height:0.48in;width:0.48in;object-fit:contain"></div>`;
+};
+B.rep.ecMonitoreos = function (lista, d1, d2, titulo, uni) {
   const c = B.estado.config, D = B.dom, enR = m => (!d1 || m.fh.slice(0, 10) >= d1) && (!d2 || m.fh.slice(0, 10) <= d2);
   const bloques = lista.map(e => ({ e, mons: D.ecMons(e).filter(enR) })).filter(b => b.mons.length);
   const nMon = bloques.reduce((s, b) => s + b.mons.length, 0), nFuera = bloques.reduce((s, b) => s + b.mons.filter(m => ["o2", "lel", "co", "h2s"].some(x => D.rango(x, m[x]))).length, 0);
   const nNL = bloques.filter(b => b.e.noLib).length, nAb = bloques.filter(b => !b.e.noLib && !b.e.cierre).length;
-  let h = `<h2 class="doc">REPORTE DE MONITOREO DE ESPACIOS CONFINADOS</h2><div class="doc-sub">${U.esc(B.t.periodo().toUpperCase())} &nbsp;|&nbsp; ${U.esc(titulo)}${d1 || d2 ? " &nbsp;|&nbsp; " + (d1 ? "del " + U.corta(d1) : "") + (d2 ? " al " + U.corta(d2) : "") : ""}</div>
+  let h = `${B.rep.logoUni(uni)}<h2 class="doc">REPORTE DE MONITOREO DE ESPACIOS CONFINADOS</h2><div class="doc-sub">${U.esc(B.t.periodo().toUpperCase())} &nbsp;|&nbsp; ${U.esc(titulo)}${d1 || d2 ? " &nbsp;|&nbsp; " + (d1 ? "del " + U.corta(d1) : "") + (d2 ? " al " + U.corta(d2) : "") : ""}</div>
     <div class="c" style="margin-bottom:6px;font-size:8pt">Espacios: <b>${bloques.length}</b> &nbsp;|&nbsp; Siguen liberados: <b>${nAb}</b> &nbsp;|&nbsp; Cerrados: <b>${bloques.length - nAb - nNL}</b> &nbsp;|&nbsp; No liberados: <b>${nNL}</b> &nbsp;|&nbsp; Registros: <b>${nMon}</b> &nbsp;|&nbsp; Con lecturas fuera de rango: <b>${nFuera}</b>
       &nbsp;|&nbsp; Emitido: ${U.fh(U.ahoraISO())}</div>
     <table class="dat">${B.rep.ecCabMon}<tbody>` +
@@ -2319,7 +2325,7 @@ B.rep.ecMonitoreos = function (lista, d1, d2, titulo) {
 };
 /* Concentrado con el ULTIMO monitoreo: un renglon por espacio (pozo seco: uno por elevacion) con sus lecturas mas recientes.
    Rango opcional: el ultimo registro DENTRO del rango; sin rango, el ultimo que tenga. */
-B.rep.ecUltimos = function (lista, d1, d2, titulo) {
+B.rep.ecUltimos = function (lista, d1, d2, titulo, uni) {
   const c = B.estado.config, D = B.dom, k = v => U.esc(v ?? ""), enR = m => (!d1 || m.fh.slice(0, 10) >= d1) && (!d2 || m.fh.slice(0, 10) <= d2);
   const filas = [];
   for (const e of lista) {
@@ -2331,7 +2337,7 @@ B.rep.ecUltimos = function (lista, d1, d2, titulo) {
   const est = e => e.noLib ? `<td class="b" style="background:#FFD2D2;color:#C00000">NO LIBERADO</td>` : e.cierre ? `<td class="b">CERRADO<br><span class="gris" style="font-weight:400">${U.fh(e.cierre)}</span></td>` : `<td class="b" style="background:#E2F0D9;color:#1E6B4A">SIGUE LIBERADO</td>`;
   const nEsp = new Set(filas.map(x => x.e.num)).size, nAb = new Set(filas.filter(x => !x.e.noLib && !x.e.cierre).map(x => x.e.num)).size, nNL = new Set(filas.filter(x => x.e.noLib).map(x => x.e.num)).size;
   const nFuera = filas.filter(x => ["o2", "lel", "co", "h2s"].some(y => D.rango(y, x.u[y]))).length;
-  const h = `<h2 class="doc">CONCENTRADO DE ESPACIOS CONFINADOS · ÚLTIMO MONITOREO</h2><div class="doc-sub">${U.esc(B.t.periodo().toUpperCase())} &nbsp;|&nbsp; ${U.esc(titulo)}${d1 || d2 ? " &nbsp;|&nbsp; monitoreos " + (d1 ? "del " + U.corta(d1) : "") + (d2 ? " al " + U.corta(d2) : "") : ""}</div>
+  const h = `${B.rep.logoUni(uni)}<h2 class="doc">CONCENTRADO DE ESPACIOS CONFINADOS · ÚLTIMO MONITOREO</h2><div class="doc-sub">${U.esc(B.t.periodo().toUpperCase())} &nbsp;|&nbsp; ${U.esc(titulo)}${d1 || d2 ? " &nbsp;|&nbsp; monitoreos " + (d1 ? "del " + U.corta(d1) : "") + (d2 ? " al " + U.corta(d2) : "") : ""}</div>
     <div class="c" style="margin-bottom:6px;font-size:8pt">Espacios: <b>${nEsp}</b> &nbsp;|&nbsp; Siguen liberados: <b>${nAb}</b> &nbsp;|&nbsp; Cerrados: <b>${nEsp - nAb - nNL}</b> &nbsp;|&nbsp; No liberados: <b>${nNL}</b> &nbsp;|&nbsp; Con el último monitoreo fuera de rango: <b>${nFuera}</b> &nbsp;|&nbsp; Emitido: ${U.fh(U.ahoraISO())}</div>
     <table class="dat"><thead><tr><th style="width:5%">#</th><th style="width:4.5%">UNIDAD</th><th style="width:19%">ESPACIO CONFINADO</th><th style="width:8.5%">LIBERADO</th><th style="width:8%">ESTATUS</th><th style="width:8.5%">ÚLTIMO MONITOREO</th>
       <th>O2<br>(%)</th><th>HR<br>(%)</th><th>TEMP<br>(°C)</th><th>LEL<br>(%)</th><th>CO<br>(ppm)</th><th>H2S<br>(ppm)</th><th style="width:8%">INICIALES</th><th style="width:5%">REG.</th><th style="width:14%">OBSERVACIONES</th></tr></thead><tbody>` +
@@ -2357,7 +2363,7 @@ B.rep.ecSeguimientoNL = function (d1, d2, uni) {      // uni = "U1" / "U2": solo
   const motivo = m => { const f = LEC.filter(([x]) => D.rango(x, m[x])).map(([x, n]) => n + " " + m[x]); return (f.length ? `<span class="fuera" style="padding:0 2px">${k(f.join(", "))}</span>` : "") + (m.obs ? (f.length ? " · " : "") + k(m.obs) : (f.length ? "" : "—")); };
   const lect = m => LEC.map(([x, n]) => m[x] === "" || m[x] == null ? "" : `<span class="${D.rango(x, m[x]) ? "fuera" : ""}" style="white-space:nowrap">${n} ${k(m[x])}</span>`).filter(Boolean).join(" · ");
   const ahora = U.ahoraISO(), nSig = filas.filter(x => x.sigue).length;
-  let h = `<h2 class="doc">BITÁCORA DE SEGUIMIENTO DE ESPACIOS CONFINADOS NO LIBERADOS</h2><div class="doc-sub">${uni ? uni + " &nbsp;|&nbsp; " : ""}${U.esc(B.t.periodo().toUpperCase())}${d1 || d2 ? " &nbsp;|&nbsp; primera prueba " + (d1 ? "del " + U.corta(d1) : "") + (d2 ? " al " + U.corta(d2) : "") : ""}</div>
+  let h = `${B.rep.logoUni(uni)}<h2 class="doc">BITÁCORA DE SEGUIMIENTO DE ESPACIOS CONFINADOS NO LIBERADOS</h2><div class="doc-sub">${uni ? uni + " &nbsp;|&nbsp; " : ""}${U.esc(B.t.periodo().toUpperCase())}${d1 || d2 ? " &nbsp;|&nbsp; primera prueba " + (d1 ? "del " + U.corta(d1) : "") + (d2 ? " al " + U.corta(d2) : "") : ""}</div>
     <div class="c" style="margin-bottom:6px;font-size:8pt">Espacios con prueba no satisfactoria: <b>${filas.length}</b> &nbsp;|&nbsp; Siguen NO LIBERADOS: <b>${nSig}</b> &nbsp;|&nbsp; Ya liberados: <b>${filas.length - nSig}</b> &nbsp;|&nbsp; Emitido: ${U.fh(ahora)}</div>
     <table class="dat"><thead><tr><th style="width:3%">No.</th><th style="width:4%">UNIDAD</th><th style="width:19%">ESPACIO CONFINADO</th><th style="width:9%">1ª PRUEBA</th><th style="width:15%">LECTURAS FUERA DE RANGO / OBSERVACIONES</th><th style="width:5%">PRUEBAS</th>
       <th style="width:15%">ÚLTIMA PRUEBA NO SATISFACTORIA</th><th style="width:9%">ESTATUS</th><th style="width:8%">LIBERADO EL</th><th style="width:5%">EC #</th><th style="width:8%">LIBERÓ</th><th>TIEMPO SIN LIBERAR</th></tr></thead><tbody>` +
@@ -2449,7 +2455,7 @@ B.rep.historial = function (ini, d1, d2) {
 B.rep.concEC = function (lista, d1, d2, uni) {
   const c = B.estado.config;
   lista = lista.filter(e => !e.noLib);
-  let h = `<h2 class="doc">LISTADO DE ESPACIO CONFINADOS</h2><div class="doc-sub">${U.esc(B.t.periodo().toUpperCase())}${d1 ? " &nbsp;|&nbsp; del " + U.corta(d1) + " al " + U.corta(d2) : ""}</div>
+  let h = `${B.rep.logoUni(uni)}<h2 class="doc">LISTADO DE ESPACIO CONFINADOS</h2><div class="doc-sub">${U.esc(B.t.periodo().toUpperCase())}${d1 ? " &nbsp;|&nbsp; del " + U.corta(d1) + " al " + U.corta(d2) : ""}</div>
   <table class="dat"><thead><tr><th style="width:6.5%">#</th><th style="width:6%">UNIDAD</th><th style="width:23%">ESPACIO CONFINADO</th><th>O2<br>(%)</th><th>HR<br>(%)</th><th>TEMP<br>(°C)</th><th>LEL<br>(%)</th><th>CO<br>(ppm)</th><th>H2S<br>(ppm)</th>
   <th style="width:17%">DÍA QUE SE LIBERO</th><th style="width:14%">PERSONAL TSI</th></tr></thead><tbody>` +
     lista.map(e => `<tr><td class="b">${U.esc(B.dom.ecNumRep(e))}</td><td>${B.dom.ecUni(e)}</td><td>${U.esc(e.esp)}${e.obs ? `<div class="gris" style="font-size:6.5pt">${U.esc(e.obs)}</div>` : ""}</td>` + ["o2", "hr", "temp", "lel", "co", "h2s"].map(k => `<td class="${B.dom.rango(k, e[k]) ? "fuera" : ""}">${U.esc(e[k])}</td>`).join("") +
@@ -3590,7 +3596,7 @@ V.concentrados = {
       c.querySelector("#cImp").onclick = () => B.rep.imprimir(doc());
       c.querySelector("#cPdf").onclick = e => B.rep.pdf(doc(), e.currentTarget);
       const bU = c.querySelector("#cUlt");
-      if (bU) bU.onclick = e => B.rep.pdf(B.rep.ecUltimos(base, "", "", [{ "": "Todos los espacios", abiertos: "Siguen liberados", cerrados: "Cerrados", nolib: "No liberados" }[this.estEC], this.uni, this.q ? "búsqueda «" + this.q + "»" : "", this.d1 || this.d2 ? "reporte " + (this.d1 ? "del " + U.corta(this.d1) : "") + (this.d2 ? " al " + U.corta(this.d2) : "") : ""].filter(Boolean).join(" · ")), e.currentTarget);
+      if (bU) bU.onclick = e => B.rep.pdf(B.rep.ecUltimos(base, "", "", [{ "": "Todos los espacios", abiertos: "Siguen liberados", cerrados: "Cerrados", nolib: "No liberados" }[this.estEC], this.uni, this.q ? "búsqueda «" + this.q + "»" : "", this.d1 || this.d2 ? "reporte " + (this.d1 ? "del " + U.corta(this.d1) : "") + (this.d2 ? " al " + U.corta(this.d2) : "") : ""].filter(Boolean).join(" · "), this.uni), e.currentTarget);
       c.querySelector("#cCsv").onclick = () => esEC
         ? U.csv("Concentrado EC " + B.estado.config.proyecto + (this.uni ? " " + this.uni : ""), ["#", "Unidad", "Espacio", "O2", "HR", "Temp", "LEL", "CO", "H2S", "Liberado", "Personal TSI", "Observaciones", "Fecha reporte", "Turno", "Capturó"],
           base.map(e => [B.dom.ecNumRep(e), B.dom.ecUni(e), e.esp, e.o2, e.hr, e.temp, e.lel, e.co, e.h2s, U.fh(e.lib), e.pers, e.obs, U.corta(e.fecha), e.turno, e.capt]))
@@ -3820,8 +3826,8 @@ V.monitoreo = {
       c.querySelectorAll("[data-r]").forEach(b => b.onclick = ev => {
         if (R.d1 && R.d2 && R.d2 < R.d1) return ui.toast("La fecha «Hasta» no puede ser anterior a «Desde».", "error");
         const sel = () => B.estado.ec.filter(e => deU(e) && TIPOS[R.tipo][1](e)).sort((x, y) => (!!x.noLib - !!y.noLib) || B.dom.ecOrden(x, y));
-        const doc = b.dataset.r === "ult" ? B.rep.ecUltimos(sel(), R.d1, R.d2, TIPOS[R.tipo][0] + (uni ? " · " + uni : ""))
-          : b.dataset.r === "mon" ? B.rep.ecMonitoreos(B.estado.ec.filter(e => deU(e) && TIPOS[R.tipo][1](e)).sort((x, y) => (!!x.noLib - !!y.noLib) || x.num - y.num), R.d1, R.d2, TIPOS[R.tipo][0] + (uni ? " · " + uni : ""))
+        const doc = b.dataset.r === "ult" ? B.rep.ecUltimos(sel(), R.d1, R.d2, TIPOS[R.tipo][0] + (uni ? " · " + uni : ""), uni)
+          : b.dataset.r === "mon" ? B.rep.ecMonitoreos(B.estado.ec.filter(e => deU(e) && TIPOS[R.tipo][1](e)).sort((x, y) => (!!x.noLib - !!y.noLib) || x.num - y.num), R.d1, R.d2, TIPOS[R.tipo][0] + (uni ? " · " + uni : ""), uni)
           : b.dataset.r === "nl" ? B.rep.ecSeguimientoNL(R.d1, R.d2, uni) : B.rep.ecBitacora(noLib);
         b.dataset.m === "pdf" ? B.rep.pdf(doc, ev.currentTarget) : B.rep.imprimir(doc);
       });
@@ -11478,7 +11484,7 @@ B.vistas = B.vistas || {};
 B.app = {
   trabajo: null,
   ruta: "inicio",
-  info: {}, VERSION: "4.25", servidorViejo: false,
+  info: {}, VERSION: "4.25.1", servidorViejo: false,
 
   async iniciar() {
     if (B.modoLocal) return this.iniciarLocal();
@@ -11667,7 +11673,7 @@ B.app = {
           <div class="marca">${MC.logo ? `<div class="marca-logo img" title="${U.esc(MC.marca)}"><img src="${B.imgUrl("logo")}" alt="${U.esc(MC.marca)}"></div>` : `<div class="marca-logo">${U.esc(MC.marca)}</div>`}<div><b>${U.esc(MC.titulo)}</b><span>${U.esc(MC.leyenda)}${B.estado.servidor.demo ? " · DEMO" : ""}</span></div></div>
           <nav class="nav">${enlaces.map(([g, ls]) => `<div class="nav-grupo">${g}</div>` + ls.map(([r, t, i]) =>
             `<a href="#/${r}" data-r="${r}" data-tour="nav-${r}">${B.ico(i)}<span>${t}</span>${r === "celular" ? '<span class="contador oculto" id="cntCel"></span>' : ""}${r === "monitoreo" ? '<span class="contador oculto" id="cntMon"></span>' : ""}${r === "tarjetas" ? '<span class="contador oculto" id="cntTarj"></span>' : ""}${r === "procedimientos" ? '<span class="contador oculto" id="cntProc"></span>' : ""}${r === "pendientes" ? '<span class="contador oculto" id="cntPend"></span>' : ""}</a>`).join("")).join("")}</nav>
-          <div class="lateral-pie">${sup ? (u.admin ? "Administrador" : "Supervisor") : u.esp ? "Técnico especializado" : "Técnico"} · ${U.esc(u.ini)}<br>${B.modoMovil ? "Datos guardados en este celular" : "Datos guardados en la PC servidor"} · v${U.esc((this.info && this.info.version) || "4.25")}</div>
+          <div class="lateral-pie">${sup ? (u.admin ? "Administrador" : "Supervisor") : u.esp ? "Técnico especializado" : "Técnico"} · ${U.esc(u.ini)}<br>${B.modoMovil ? "Datos guardados en este celular" : "Datos guardados en la PC servidor"} · v${U.esc((this.info && this.info.version) || "4.25.1")}</div>
         </aside>
         <div class="principal">
           <header class="barra">
