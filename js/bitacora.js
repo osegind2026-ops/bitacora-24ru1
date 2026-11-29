@@ -667,6 +667,8 @@ B.ecLista = B.ecArmar();
    archivo, aplica el cambio y lo escribe (con bloqueo entre pestanas).
    ========================================================================= */
 "use strict";
+// unidad de una actividad: U1, U2, EXT (area exterior a las unidades) o "" (general / sin indicar)
+const uniAct = u => { u = String(u || "").trim().toUpperCase(); return ["U1", "U2", "EXT"].includes(u) ? u : ""; };
 // Version para celular (pagina publicada): misma aplicacion, datos guardados en el telefono (ver movil.js)
 B.modoMovil = !!window.B24_MOVIL || /[?&]modo=movil/.test(location.search);
 B.modoLocal = B.modoMovil || location.protocol === "file:" || /[?&]modo=local/.test(location.search);
@@ -854,7 +856,7 @@ B.local = {
   /* ---------------------------------------------------------- API equivalente al servidor */
   async llamar(ruta, b) {
     b = b || {};
-    if (ruta === "info") return { ok: true, proyecto: "24RU1", version: "4.24", enRed: false, urls: [], demo: this.sub === "datos_demo", local: true };
+    if (ruta === "info") return { ok: true, proyecto: "24RU1", version: "4.24.1", enRed: false, urls: [], demo: this.sub === "datos_demo", local: true };
     if (ruta === "login") return this.login(b);
     if (ruta === "imagenes") { const im = (await this.leer("imagenes")) || {}; return { ok: true, membrete: im.membrete || "", pie: im.pie || "", ofIzq: im.ofIzq || "", ofDer: im.ofDer || "", ofPie: im.ofPie || "", logo: im.logo || "", ver: im.ver || "" }; }
     if (!this.sesion) this.sesion = this.leeSesion();
@@ -1291,13 +1293,14 @@ B.local = {
             const grp = grupoDe(L, a), t2 = grp.length > 1 ? a.txt : txt;
             let cambio = false;
             if ("com" in it && (a.com || "") !== (it.com || "") && (sup || grp.length > 1 || !a.com || !a.comPor || U.ini(a.comPor) === s.ini)) { for (const x of grp) { x.com = it.com || ""; x.comPor = it.com ? s.ini : ""; } cambio = true; }
+            if ("uni" in it && uniAct(it.uni) !== (a.uni || "")) { for (const x of grp) x.uni = uniAct(it.uni); cambio = true; }
             if (a.txt !== t2 || a.est !== est) { for (const x of grp) { if (x === a) x.txt = t2; x.est = est; if (est !== "Concluida") x.estOrig = est; x.mod = ahora(); } cambio = true; }
             if (cambio) { a.mod = ahora(); nUpd++; }
           } else {
             if (nuevasK.has(U.norm(txt))) continue; nuevasK.add(U.norm(txt));
             const tg = planes.get(it);
-            if (tg) { if (!(U.ini(tg.ini) === ini && tg.fecha === d.fecha && tg.turno === d.turno)) { unir(tg, est, it.com || ""); nUni++; } continue; }
-            L.push({ id: sig(L, "id"), fecha: d.fecha, turno: d.turno, ini, nombre: per.nombre, txt, est, estOrig: est, seg: "", fCierre: "", tCierre: "", cerro: "", reg: ahora(), capturo: s.ini, ...(it.com ? { com: it.com, comPor: s.ini } : {}) });
+            if (tg) { if (!(U.ini(tg.ini) === ini && tg.fecha === d.fecha && tg.turno === d.turno)) { if (uniAct(it.uni) && !tg.uni) for (const x of grupoDe(L, tg)) x.uni = uniAct(it.uni); unir(tg, est, it.com || ""); nUni++; } continue; }
+            L.push({ id: sig(L, "id"), fecha: d.fecha, turno: d.turno, ini, nombre: per.nombre, txt, est, estOrig: est, seg: "", fCierre: "", tCierre: "", cerro: "", reg: ahora(), capturo: s.ini, ...(it.com ? { com: it.com, comPor: s.ini } : {}), ...(uniAct(it.uni) ? { uni: uniAct(it.uni) } : {}) });
             nNew++; enOrden.push(L[L.length - 1]);
           }
         }
@@ -1309,7 +1312,7 @@ B.local = {
       case "actividades.asignar": {
         soloSup();
         let txt = String(d.txt || "").trim();
-        let est = ["Realizada", "En proceso", "Pendiente"].includes(d.est) ? d.est : "Realizada", uni = ["U1", "U2"].includes(d.uni) ? d.uni : "";
+        let est = ["Realizada", "En proceso", "Pendiente"].includes(d.est) ? d.est : "Realizada", uni = uniAct(d.uni);
         if (!d.fecha || !["T1", "T2"].includes(d.turno)) throw new Error("Fecha o turno no válidos.");
         if (!txt) throw new Error("Escribe la actividad.");
         const L = await this.leer("actividades") || [], per = await this.leer("personal") || [];
@@ -1386,7 +1389,7 @@ B.local = {
         soloSup();
         const L = await this.leer("actividades") || [], a = L.find(x => +x.id === +d.id);
         if (!a) throw new Error("Actividad no encontrada.");
-        const u = ["U1", "U2"].includes(d.uni) ? d.uni : "", k = U.norm(a.txt);
+        const u = uniAct(d.uni), k = U.norm(a.txt);
         for (const x of L) if (x === a || (a.grupo && x.grupo === a.grupo) || (U.norm(x.txt) === k && x.est !== "Concluida" && x.est !== "Realizada")) x.uni = u;
         await this.escribir("actividades", L); return { ok: true };
       }
@@ -1424,7 +1427,7 @@ B.local = {
             if (!x.estOrig || x.estOrig === "Realizada" || x.estOrig === "Concluida") x.estOrig = "Pendiente";
           } else Object.assign(x, { est, estOrig: est, fCierre: "", tCierre: "", cerro: "" });
           if (txt) x.txt = txt;
-          if ("uni" in d) x.uni = ["U1", "U2"].includes(d.uni) ? d.uni : "";
+          if ("uni" in d) x.uni = uniAct(d.uni);
           if ("rep" in d) x.rep = d.rep === true;
           x.mod = ahora() + " " + s.ini;
         }
@@ -2206,13 +2209,13 @@ B.rep.turno = function (f, t, op) {
   }
   if (d.acts.length) {
     algo = true;
-    h += `<table class="sec">${pct([14.4, 10.8, 63.8, 11])}
-      <tr><td class="lbl" rowspan="${d.acts.length + 1}">ACTIVIDADES<br>DEL TURNO</td><th>INICIALES</th><th>ACTIVIDAD</th><th>ESTATUS</th></tr>` +
+    h += `<table class="sec">${pct([14.4, 10.8, 6.4, 57.4, 11])}
+      <tr><td class="lbl" rowspan="${d.acts.length + 1}">ACTIVIDADES<br>DEL TURNO</td><th>INICIALES</th><th>UNIDAD</th><th>ACTIVIDAD</th><th>ESTATUS</th></tr>` +
       (() => {      // las actividades del mismo equipo o persona van juntas, con UN solo cuadro de iniciales
         const gr = new Map(); for (const x of d.acts) { if (!gr.has(x.inis)) gr.set(x.inis, []); gr.get(x.inis).push(x); }
         return [...gr.values()].flatMap(l => l.map((x, i) => ({ ...x, n: i ? 0 : l.length })));
       })().map(x => `<tr>${x.n ? `<td class="c b" style="font-size:7.5pt" rowspan="${x.n}">${x.inis ? U.esc(x.inis).replace(/\//g, "/<wbr>") : "SIN<br>ASIGNAR"}</td>` : ""}
-        <td>${U.br(x.txt)}${x.desde ? ` <span class="gris">(desde ${x.desde})</span>` : ""}${x.coms.map(c => `<div class="com">↳ ${c.inis ? "<b>" + U.esc(c.inis) + ":</b> " : ""}${U.esc(c.txt)}</div>`).join("")}</td>
+        <td class="c b">${{ U1: "U1", U2: "U2", EXT: "EXT" }[x.uni] || ""}</td><td>${U.br(x.txt)}${x.desde ? ` <span class="gris">(desde ${x.desde})</span>` : ""}${x.coms.map(c => `<div class="com">↳ ${c.inis ? "<b>" + U.esc(c.inis) + ":</b> " : ""}${U.esc(c.txt)}</div>`).join("")}</td>
         <td class="est">${U.esc(x.est.toUpperCase())}</td></tr>`).join("") + `</table>`;
   }
   if (d.dif) h += `<table class="sec">${pct([14.4, 85.6])}<tr><td class="lbl"><img src="${IMG("ico3.png")}" width="26">DIFUSIÓN</td><td>${lineas([d.dif])}</td></tr></table>`;
@@ -2722,12 +2725,14 @@ V.actividades = {
         ${a && a.id ? "" : `<div class="sug-act"></div>`}
         <input class="inp com" placeholder="Comentario (opcional): sale en el reporte junto a la actividad" value="${U.esc(a ? a.com || "" : "")}" style="margin-top:6px;padding:6px 10px;font-size:12.5px${ajeno ? ";background:#FAF8F6" : ""}" ${ajeno ? `readonly title="Comentario de ${U.esc(a.comPor)}: solo lo modifica quien lo escribió o un supervisor"` : ""}>
         ${a && a.id ? `<div class="guardado">Guardada · ID ${a.id}${nCom ? ` · <a href="#" data-coms="${a.id}">Comentarios (${nCom}): ver, agregar o editar</a>` : ` · <a href="#" data-coms="${a.id}">Agregar comentario</a>`}${a.seg && !nCom ? " · con seguimiento" : ""}${ajeno ? " · comentario de " + U.esc(a.comPor) : ""}${comp ? (a.asig && U.ini(a.asig) !== U.ini(a.ini) ? " · asignada por " + U.esc(a.asig) : "") + (otros.length ? " · en equipo con <b>" + U.esc(otros.join("/")) + "</b>" : "") + " · el estatus y el comentario valen para todo el equipo" + (otros.length ? " (cualquiera del equipo puede comentar o corregirlo)" : "") : ""}</div>` : ""}</div>
-        ${ui.seg("est", ["Realizada", "En proceso", "Pendiente"], a ? (a.est === "Concluida" ? a.estOrig : a.est) : "Realizada", "estatus")}
+        <div class="act-der">${ui.seg("est", ["Realizada", "En proceso", "Pendiente"], a ? (a.est === "Concluida" ? a.estOrig : a.est) : "Realizada", "estatus")}
+        <select class="inp uni-act" title="Unidad donde se realizó: sale en el reporte del turno">${[["", "Unidad…"], ["U1", "U1"], ["U2", "U2"], ["EXT", "Ext (área exterior)"]].map(([k, n]) => `<option value="${k}"${(a && a.uni || "") === k ? " selected" : ""}>${n}</option>`).join("")}</select></div>
         <button class="btn fantasma btn-icono quitar" title="Quitar">${B.ico("basura")}</button>`;
       cont.appendChild(r);
       const ta = r.querySelector("textarea");
       ta.oninput = () => { ajustar(ta); marcar(); if (sugerir) sugerir(); };
       r.querySelector(".com").oninput = marcar;
+      r.querySelector(".uni-act").onchange = marcar;
       // renglon nuevo: mientras escribe se le muestran las actividades ya capturadas que coinciden, para unirse en lugar de duplicar
       const caja = r.querySelector(".sug-act");
       const sugerir = caja && U.debounce(() => {
@@ -2771,7 +2776,7 @@ V.actividades = {
     if (sup) ui.combo(c.querySelector("#aQuien"), { items: () => ui.personas(), alElegir: v => { if (v) { V.actividades.ini = v; B.app.render(); } } });
     const guardar = async () => {
       const filas = [...cont.querySelectorAll(".renglon")];
-      const items = filas.map(r => ({ id: r.dataset.id ? +r.dataset.id : 0, txt: r.querySelector("textarea").value.trim(), est: ui.segValor(r.querySelector(".seg")), com: r.querySelector(".com").value.trim(),
+      const items = filas.map(r => ({ id: r.dataset.id ? +r.dataset.id : 0, txt: r.querySelector("textarea").value.trim(), est: ui.segValor(r.querySelector(".seg")), com: r.querySelector(".com").value.trim(), uni: r.querySelector(".uni-act").value,
         ...(r.dataset.unir ? { unir: +r.dataset.unir } : {}), ...(r.dataset.distinta ? { distinta: true } : {}) }));
       for (const it of items) if (it.id && !it.txt) borrar.push(it.id);
       if (borrar.length && !(await ui.confirmar(`Se eliminarán ${borrar.length} actividad(es) ya guardadas. ¿Continuar?`, "Eliminar actividades", "Eliminar", true))) return;
@@ -2829,7 +2834,7 @@ V.actividades = {
         <div><textarea rows="1" id="asTxt" placeholder="Describe la actividad a asignar…">${U.esc(this.asTxt)}</textarea></div>
         ${ui.seg("asEst", ["Realizada", "En proceso", "Pendiente"], this.asEst, "estatus")}
         <button class="btn fantasma btn-icono" id="asAnt" title="Actividades anteriores">${B.ico("reutilizar")}</button></div>
-      <div class="campo" style="margin-top:-2px"><label>Unidad (para la hoja de asignación)</label>${ui.seg("asUni", ["General", "Unidad 1", "Unidad 2"], { "": "General", U1: "Unidad 1", U2: "Unidad 2" }[this.asUni || ""])}</div>
+      <div class="campo" style="margin-top:-2px"><label>Unidad (para la hoja de asignación)</label>${ui.seg("asUni", ["General", "Unidad 1", "Unidad 2", "Exterior"], { "": "General", U1: "Unidad 1", U2: "Unidad 2", EXT: "Exterior" }[this.asUni || ""])}</div>
       <div class="campo"><label>Personal disponible en ${B.t.corto(f, t)} (${disp.length}) &nbsp; <a href="#" id="asTodos">Marcar todos</a> · <a href="#" id="asNinguno">Ninguno</a></label>
         <div class="chips-ali" id="asChips">${disp.length ? disp.map(i => `<label class="chip-ali" title="${U.esc(D.nombre(i))}${pres.has(i) ? " · con registro en el turno" : ""}"><input type="checkbox" data-as="${U.esc(i)}" ${this.asSel.has(i) ? "checked" : ""}><span><b>${U.esc(i)}</b>&nbsp;${U.esc(corto(i))}</span></label>`).join("")
           : `<span class="muted peque">Nadie asignado a este turno. Agrega personas con el buscador.</span>`}</div></div>
@@ -2880,7 +2885,7 @@ V.actividades = {
       c.scrollIntoView({ behavior: "smooth", block: "start" });
     });
     ta.oninput = () => { this.asTxt = ta.value; ajustar(); }; setTimeout(ajustar, 0);
-    ui.activarSeg(c, (s, v) => { if (s.dataset.seg === "asEst") this.asEst = v; if (s.dataset.seg === "asUni") this.asUni = { General: "", "Unidad 1": "U1", "Unidad 2": "U2" }[v]; });
+    ui.activarSeg(c, (s, v) => { if (s.dataset.seg === "asEst") this.asEst = v; if (s.dataset.seg === "asUni") this.asUni = { General: "", "Unidad 1": "U1", "Unidad 2": "U2", Exterior: "EXT" }[v]; });
     const enlazar = () => c.querySelectorAll("[data-as]").forEach(x => x.onchange = () => { x.checked ? this.asSel.add(x.dataset.as) : this.asSel.delete(x.dataset.as); contar(); });
     enlazar(); contar();
     const todos = v => { c.querySelectorAll("[data-as]").forEach(x => { x.checked = v; v ? this.asSel.add(x.dataset.as) : this.asSel.delete(x.dataset.as); }); contar(); };
@@ -2952,7 +2957,7 @@ V.actividades = {
       html: `<div class="campo"><label>Actividad</label><textarea class="inp" id="elTxt" rows="3">${U.esc(a.txt)}</textarea></div>
         <div class="campo"><label>Comentario o nota (opcional)</label><input class="inp" id="elCom" value="${U.esc(a.com || "")}" placeholder="Sale junto a la actividad en la hoja de asignación y en el reporte"></div>
         ${this.botonComentarios(a, "elComs", true)}
-        <div class="campo"><label>Unidad (hoja de asignación)</label>${ui.seg("elUni", ["General", "Unidad 1", "Unidad 2"], { "": "General", U1: "Unidad 1", U2: "Unidad 2" }[a.uni || ""])}</div>
+        <div class="campo"><label>Unidad (hoja de asignación)</label>${ui.seg("elUni", ["General", "Unidad 1", "Unidad 2", "Exterior"], { "": "General", U1: "Unidad 1", U2: "Unidad 2", EXT: "Exterior" }[a.uni || ""])}</div>
         <div style="display:flex;flex-direction:column;gap:5px;margin:8px 0">
           <label class="chip-ali" style="margin:0"><input type="checkbox" id="elRep" ${a.rep ? "checked" : ""}><span>Mostrar en el <b>reporte del turno</b> como actividad PENDIENTE</span></label>
           <label class="chip-ali" style="margin:0"><input type="checkbox" id="elRecu" ${esRecu ? "checked" : ""}><span>Actividad <b>recurrente</b> (aparece en cada turno en la hoja y por asignar hasta desactivarla)</span></label>
@@ -2961,7 +2966,7 @@ V.actividades = {
       alAbrir: v => { ui.activarSeg(v); this.enlazarComentarios(v, a.id, "elComs"); },
       botones: [{ t: "Cancelar", c: "sec", v: null }, { t: "Guardar", c: "verde", v: v => ({ txt: v.querySelector("#elTxt").value.trim(), com: v.querySelector("#elCom").value.trim(), rep: v.querySelector("#elRep").checked,
         recurrente: v.querySelector("#elRecu").checked,
-        uni: { General: "", "Unidad 1": "U1", "Unidad 2": "U2" }[ui.segValor(v.querySelector('[data-seg="elUni"]'))] }) }] });
+        uni: { General: "", "Unidad 1": "U1", "Unidad 2": "U2", Exterior: "EXT" }[ui.segValor(v.querySelector('[data-seg="elUni"]'))] }) }] });
     if (!r) return;
     if (!r.txt) { ui.toast("La actividad no puede quedar vacía.", "error"); return; }
     await ejecutar(async () => {
@@ -4671,14 +4676,14 @@ B.editarActividad = async function (id) {
           <div class="campo"><label>Actividad</label><textarea class="inp" id="eaTxt" rows="3">${U.esc(a.txt)}</textarea></div>
           ${V.actividades.botonComentarios(a, "eaComs")}
           <div class="campo"><label>Estatus</label>${ui.seg("eaEst", ops, a.est, "estatus")}</div>
-          <div class="campo"><label>Unidad (hoja de asignación)</label>${ui.seg("eaUni", ["General", "Unidad 1", "Unidad 2"], { "": "General", U1: "Unidad 1", U2: "Unidad 2" }[a.uni || ""])}</div>
+          <div class="campo"><label>Unidad (hoja de asignación)</label>${ui.seg("eaUni", ["General", "Unidad 1", "Unidad 2", "Exterior"], { "": "General", U1: "Unidad 1", U2: "Unidad 2", EXT: "Exterior" }[a.uni || ""])}</div>
           <label class="chip-ali" style="margin:8px 0 0"><input type="checkbox" id="eaRecu" ${esRecu ? "checked" : ""}><span>Actividad <b>recurrente</b> (aparece en la hoja de asignación y por asignar en cada turno hasta desactivarla)</span></label>
           ${pl ? `<p class="muted peque" style="margin:4px 0 8px">Se tomó de la actividad recurrente <b>ID ${pl.id}</b>: el texto y el estatus que cambies aquí son solo de esta (${B.t.corto(a.fecha, a.turno)}); la casilla «recurrente» es la de la actividad que aparece en cada turno. Para cambiar su texto usa <b>Por asignar → Editar / nota</b>.</p>` : ""}
           ${grp.length > 1 ? `<p class="muted peque" style="margin:0 0 8px">Actividad compartida con <b>${U.esc(grp.map(x => x.ini).join("/"))}</b>: el cambio vale para todos.</p>` : ""}
           <p class="muted peque" style="margin:8px 0 0"><b>Realizada</b>: sale solo en el reporte de su turno. <b>En proceso / Pendiente</b>: se repite en cada reporte hasta concluirla.
           <b>Concluida</b>: se cierra en el turno de trabajo seleccionado (${B.t.corto(T0.f, T0.t)}).</p>`,
         alAbrir: v => { ui.activarSeg(v); V.actividades.enlazarComentarios(v, a.id, "eaComs"); },
-        botones: [{ t: "Cancelar", c: "sec", v: null }, { t: "Guardar", c: "verde", v: v => ({ txt: v.querySelector("#eaTxt").value.trim(), est: ui.segValor(v.querySelector('[data-seg="eaEst"]')), uni: { General: "", "Unidad 1": "U1", "Unidad 2": "U2" }[ui.segValor(v.querySelector('[data-seg="eaUni"]'))], recurrente: v.querySelector("#eaRecu").checked }) }]
+        botones: [{ t: "Cancelar", c: "sec", v: null }, { t: "Guardar", c: "verde", v: v => ({ txt: v.querySelector("#eaTxt").value.trim(), est: ui.segValor(v.querySelector('[data-seg="eaEst"]')), uni: { General: "", "Unidad 1": "U1", "Unidad 2": "U2", Exterior: "EXT" }[ui.segValor(v.querySelector('[data-seg="eaUni"]'))], recurrente: v.querySelector("#eaRecu").checked }) }]
       });
       if (!r) return;
       if (!r.txt) { ui.toast("La actividad no puede quedar vacía.", "error"); return; }
@@ -5329,7 +5334,7 @@ B.hoja = {
       if (a.com && !g.com) g.com = a.com;
       if (esRecuActiva) g.recurrente = true;
     }
-    return [...m.values()].map(g => ({ ...g, inis: B.dom.ordenados(g.inis).join("/"), col: g.uni || def, desde: g.ck < K && !g.recurrente }));
+    return [...m.values()].map(g => ({ ...g, inis: B.dom.ordenados(g.inis).join("/"), col: g.uni === "U1" || g.uni === "U2" ? g.uni : def, desde: g.ck < K && !g.recurrente }));
   },
 
   // orden que el supervisor dio a las actividades (h.orden: textos normalizados). Lo que no esta en el orden va despues, como sale.
@@ -5354,7 +5359,7 @@ B.hoja = {
       "Supervisor: " + (h.sup || ""), "Personal de vacaciones/ permiso: " + (h.vac || ""), "Personal laborando en sitio: <b>" + e(h.sitio || "") + "</b>",
       "Personal incapacitado: " + (h.incap || ""), "Personal comisionado: " + e(h.comis || "") + "<br>Personal especializado: <b>" + e(h.espec || "") + "</b>", "Personal sin movimiento: " + (h.sinmov || "")];
     const fila = x => /<b>|<br>/.test(x) ? x : e(x);
-    const act = a => `<div class="act">${e(a.txt)}${a.inis ? ` <b>(${e(a.inis)})</b>` : a.est === "Por asignar" ? ` <b>(${a.recurrente ? "recurrente / por asignar" : "por asignar"})</b>` : ""}${a.desde && a.est !== "Por asignar" ? ` <span class="gr">· ${e(a.est.toLowerCase())}</span>` : ""}${a.com ? `<div class="gr">↳ ${e(a.com)}</div>` : ""}</div>`;
+    const act = a => `<div class="act">${a.uni === "EXT" ? "<b>[EXT]</b> " : ""}${e(a.txt)}${a.inis ? ` <b>(${e(a.inis)})</b>` : a.est === "Por asignar" ? ` <b>(${a.recurrente ? "recurrente / por asignar" : "por asignar"})</b>` : ""}${a.desde && a.est !== "Por asignar" ? ` <span class="gr">· ${e(a.est.toLowerCase())}</span>` : ""}${a.com ? `<div class="gr">↳ ${e(a.com)}</div>` : ""}</div>`;
     const col = (u, extra) => acts.filter(a => a.col === u).map(act).join("") + (extra || []).filter(x => String(x).trim()).map(x => `<div class="act">${e(x)}</div>`).join("") || `<div class="act">&nbsp;</div>`;
     const inop = (titulo, l) => { const r = [...(l || []).filter(x => x.c || x.i || x.v)]; while (r.length < 4) r.push({});
       return `<table class="in inop"><tr><th colspan="3" class="sec">${titulo}</th></tr><tr><th style="width:56%">COMPONENTE</th><th>INICIO</th><th>VENCE</th></tr>
@@ -5475,7 +5480,7 @@ V.hoja = {
         </div>
         <div class="tarjeta c6" data-tour="hoja-acts">${cab("lista", "g", "Actividades (" + acts.length + ")", "Salen solas de la bitácora: solo las pendientes, en proceso, por asignar y recurrentes activas. Elige la unidad de cada una; las por asignar se pueden editar con el lápiz. <b>Arrástralas</b> (desde ⠿) o usa ▲▼ para darles prioridad: así salen en la hoja; se guarda con <b>Guardar</b>.", `<a class="btn chico sec" href="#/actividades">Asignar…</a>`)}
           <div class="hoja-lista" id="hjActs">${acts.length ? acts.map(a => `<div class="hoja-act" data-k="${e(H.clave(a))}"><span class="asa" title="Arrastra para cambiar el orden">⠿</span><span class="mover"><button type="button" data-mover="arriba" title="Subir">▲</button><button type="button" data-mover="abajo" title="Bajar">▼</button></span><div class="t"><b>${e(a.inis || (a.recurrente ? "RECURRENTE / POR ASIGNAR" : "POR ASIGNAR"))}</b> · ${e(a.txt)}${a.recurrente ? ` <span class="badge a peque" style="padding:1px 5px;font-size:10px">Recurrente</span>` : ""} <span class="muted peque">${e(a.est)}${a.desde ? " · de turnos anteriores" : ""}</span>${a.com ? `<div class="muted peque">↳ ${e(a.com)}</div>` : ""}</div>
-            ${a.libre ? `<button class="btn fantasma btn-icono" data-edlibre="${a.id}" title="Editar el texto o agregar una nota">${B.ico("editar")}</button>` : `<button class="btn fantasma btn-icono" data-edact="${a.id}" title="Editar el texto, el estatus, la unidad o si es recurrente">${B.ico("editar")}</button>`}${ui.seg("u" + a.id, ["U1", "U2"], a.col)}</div>`).join("") : ui.vacio("Sin actividades pendientes, en proceso ni por asignar.", "lista")}</div>
+            ${a.libre ? `<button class="btn fantasma btn-icono" data-edlibre="${a.id}" title="Editar el texto o agregar una nota">${B.ico("editar")}</button>` : `<button class="btn fantasma btn-icono" data-edact="${a.id}" title="Editar el texto, el estatus, la unidad o si es recurrente">${B.ico("editar")}</button>`}${ui.seg("u" + a.id, ["U1", "U2", "Ext"], a.uni === "EXT" ? "Ext" : a.col)}</div>`).join("") : ui.vacio("Sin actividades pendientes, en proceso ni por asignar.", "lista")}</div>
           <p class="peque oculto" id="hjOrdAviso" style="margin:8px 0 0;color:var(--guinda-2)"><b>Orden cambiado:</b> toca <b>Guardar</b> para conservarlo (también pasa a la hoja del siguiente turno).</p>
           <p class="muted peque" style="margin:10px 0 0">Las <b>notas extra</b> son de este turno (${t === "T1" ? "noche" : "día"}): se conservan en las siguientes hojas del mismo turno hasta que las quites, y no afectan a las del otro turno.</p>
           <div class="hoja-sec">Notas extra en Unidad 1</div>${lista("extraU1", "Texto libre para la columna de Unidad 1")}
@@ -11406,7 +11411,7 @@ B.vistas = B.vistas || {};
 B.app = {
   trabajo: null,
   ruta: "inicio",
-  info: {}, VERSION: "4.24", servidorViejo: false,
+  info: {}, VERSION: "4.24.1", servidorViejo: false,
 
   async iniciar() {
     if (B.modoLocal) return this.iniciarLocal();
@@ -11594,7 +11599,7 @@ B.app = {
           <div class="marca">${MC.logo ? `<div class="marca-logo img" title="${U.esc(MC.marca)}"><img src="${B.imgUrl("logo")}" alt="${U.esc(MC.marca)}"></div>` : `<div class="marca-logo">${U.esc(MC.marca)}</div>`}<div><b>${U.esc(MC.titulo)}</b><span>${U.esc(B.t.periodo())}${B.estado.servidor.demo ? " · DEMO" : ""}</span></div></div>
           <nav class="nav">${enlaces.map(([g, ls]) => `<div class="nav-grupo">${g}</div>` + ls.map(([r, t, i]) =>
             `<a href="#/${r}" data-r="${r}" data-tour="nav-${r}">${B.ico(i)}<span>${t}</span>${r === "celular" ? '<span class="contador oculto" id="cntCel"></span>' : ""}${r === "monitoreo" ? '<span class="contador oculto" id="cntMon"></span>' : ""}${r === "tarjetas" ? '<span class="contador oculto" id="cntTarj"></span>' : ""}${r === "procedimientos" ? '<span class="contador oculto" id="cntProc"></span>' : ""}${r === "pendientes" ? '<span class="contador oculto" id="cntPend"></span>' : ""}</a>`).join("")).join("")}</nav>
-          <div class="lateral-pie">${sup ? (u.admin ? "Administrador" : "Supervisor") : u.esp ? "Técnico especializado" : "Técnico"} · ${U.esc(u.ini)}<br>${B.modoMovil ? "Datos guardados en este celular" : "Datos guardados en la PC servidor"} · v${U.esc((this.info && this.info.version) || "4.24")}</div>
+          <div class="lateral-pie">${sup ? (u.admin ? "Administrador" : "Supervisor") : u.esp ? "Técnico especializado" : "Técnico"} · ${U.esc(u.ini)}<br>${B.modoMovil ? "Datos guardados en este celular" : "Datos guardados en la PC servidor"} · v${U.esc((this.info && this.info.version) || "4.24.1")}</div>
         </aside>
         <div class="principal">
           <header class="barra">
