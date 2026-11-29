@@ -14,7 +14,7 @@ B.marca = function () {
   let c = B.estado && B.estado.config;
   if (c) { try { localStorage.setItem("b24_marca", JSON.stringify({ appMarca: c.appMarca || "", appTitulo: c.appTitulo || "", appLogo: c.appLogo || "", appLogoCat: c.appLogoCat || "", membreteNormal: c.membreteNormal || "", appLeyenda: c.appLeyenda || "", periodo: c.periodo || "", proyecto: c.proyecto || "" })); } catch (e) { } }
   else { try { c = JSON.parse(localStorage.getItem("b24_marca") || "{}") || {}; } catch (e) { c = {}; } }
-  return { marca: String(c.appMarca || "").trim() || "U1·U2", titulo: String(c.appTitulo || "").trim() || "Bitácora S.I.", logo: c.appLogo !== "texto", logoCat: /^[a-z0-9_]+$/.test(c.appLogoCat || "") ? c.appLogoCat : "", memNormal: c.membreteNormal === "si",
+  return { marca: String(c.appMarca || "").trim() || "U1·U2", titulo: String(c.appTitulo || "").trim() || "Bitácora S.I.", logo: c.appLogo !== "texto", logoCat: /^[a-z0-9_]+$/.test(c.appLogoCat || "") ? c.appLogoCat : "", memNormal: c.membreteNormal === "si", memOficial: c.membreteNormal === "oficial",
     leyenda: String(c.appLeyenda || "").trim() || String(c.periodo || "").trim() || ("Recarga " + (c.proyecto || "24RU1")) };
 };
 /* icono de la pestana (favicon): el logo elegido en Configuracion, centrado en un cuadro de 64 px. Con «solo el nombre» queda el icono original */
@@ -39,7 +39,7 @@ B.favicon = function () {
 B.CATALOGO_LOGOS = [["", "Logos U1 · U2 (por omisión)"], ["cnlv_verde", "CNLV · círculo verde (oficial)"], ["cnlv_gris", "CNLV · gris (oficial)"], ["cnlv_guinda", "CNLV · círculo guinda"], ["cnlv_azul", "CNLV · círculo azul"],
   ["cnlv_naranja", "CNLV · círculo naranja"], ["cnlv_dorado", "CNLV · círculo dorado"], ["cnlv_guinda_linea", "CNLV · guinda"], ["cnlv_azul_linea", "CNLV · azul"], ["cnlv_naranja_linea", "CNLV · naranja"],
   ["cnlv_dorado_linea", "CNLV · dorado"], ["unidad1", "Unidad 1"], ["unidad2", "Unidad 2"]];
-B.imgUrl = tipo => B.imgs[tipo] || (tipo === "logo" && B.marca().logoCat ? new URL("img/catalogo/" + B.marca().logoCat + ".png", location.href).href : null) || new URL("img/" + (tipo === "membrete" && B.marca().memNormal ? "membrete_normal" : tipo) + ".png", location.href).href;
+B.imgUrl = tipo => B.imgs[tipo] || (tipo === "logo" && B.marca().logoCat ? new URL("img/catalogo/" + B.marca().logoCat + ".png", location.href).href : null) || new URL("img/" + (tipo === "membrete" && B.marca().memNormal ? "membrete_normal" : tipo === "membrete" && B.marca().memOficial ? "membrete_oficial" : tipo) + ".png", location.href).href;
 B.cargarImagenes = async function (ver) {
   if (ver !== undefined && ver === B.imgs.ver) return;
   try {
@@ -892,7 +892,7 @@ B.local = {
   /* ---------------------------------------------------------- API equivalente al servidor */
   async llamar(ruta, b) {
     b = b || {};
-    if (ruta === "info") return { ok: true, proyecto: "24RU1", version: "4.25.1", enRed: false, urls: [], demo: this.sub === "datos_demo", local: true };
+    if (ruta === "info") return { ok: true, proyecto: "24RU1", version: "4.25.2", enRed: false, urls: [], demo: this.sub === "datos_demo", local: true };
     if (ruta === "login") return this.login(b);
     if (ruta === "imagenes") { const im = (await this.leer("imagenes")) || {}; return { ok: true, membrete: im.membrete || "", pie: im.pie || "", ofIzq: im.ofIzq || "", ofDer: im.ofDer || "", ofPie: im.ofPie || "", logo: im.logo || "", ver: im.ver || "" }; }
     if (!this.sesion) this.sesion = this.leeSesion();
@@ -4562,7 +4562,7 @@ V.config = {
           <div class="campo"><label>Logo del catálogo incluido</label><select class="inp" data-k="appLogoCat" id="cfgLogoCat">${B.CATALOGO_LOGOS.map(([k, n]) => `<option value="${k}"${(cf.appLogoCat || "") === k ? " selected" : ""}>${n}</option>`).join("")}</select>
             <div style="display:flex;gap:10px;align-items:center;margin-top:8px"><img id="cfgLogoPrev" src="img/${cf.appLogoCat ? "catalogo/" + U.esc(cf.appLogoCat) : "logo"}.png" alt="" style="height:44px;max-width:140px;object-fit:contain"><span class="ayuda">Vista previa. Un logo subido abajo («Cambiar…») tiene prioridad sobre el del catálogo.</span></div></div>
           ${tarjetaImg("logo")}
-          <div class="campo"><label>Membrete de los reportes y la pantalla de acceso</label><select class="inp" data-k="membreteNormal"><option value="">Original incluido (recarga 24RU1)</option><option value="si" ${cf.membreteNormal === "si" ? "selected" : ""}>Operación normal (logos U1 · U2)</option></select>
+          <div class="campo"><label>Membrete de los reportes y la pantalla de acceso</label><select class="inp" data-k="membreteNormal"><option value="">Original incluido (recarga 24RU1)</option><option value="si" ${cf.membreteNormal === "si" ? "selected" : ""}>Operación normal (logos U1 · U2)</option><option value="oficial" ${cf.membreteNormal === "oficial" ? "selected" : ""}>Oficial sin logo del periodo</option></select>
             <span class="ayuda">Si subes un membrete personalizado (tarjeta de abajo), ese tiene prioridad. Para la siguiente recarga puedes subir su membrete con los logos oficiales.</span></div></div>
         <div class="tarjeta" data-tour="cfg-membrete">${cab("doc", "g", "Membrete y pie de página", "Se usan en la pantalla de acceso y en todos los reportes y PDF.")}
           ${["membrete", "pie"].map(tarjetaImg).join("")}
@@ -11484,7 +11484,7 @@ B.vistas = B.vistas || {};
 B.app = {
   trabajo: null,
   ruta: "inicio",
-  info: {}, VERSION: "4.25.1", servidorViejo: false,
+  info: {}, VERSION: "4.25.2", servidorViejo: false,
 
   async iniciar() {
     if (B.modoLocal) return this.iniciarLocal();
@@ -11673,7 +11673,7 @@ B.app = {
           <div class="marca">${MC.logo ? `<div class="marca-logo img" title="${U.esc(MC.marca)}"><img src="${B.imgUrl("logo")}" alt="${U.esc(MC.marca)}"></div>` : `<div class="marca-logo">${U.esc(MC.marca)}</div>`}<div><b>${U.esc(MC.titulo)}</b><span>${U.esc(MC.leyenda)}${B.estado.servidor.demo ? " · DEMO" : ""}</span></div></div>
           <nav class="nav">${enlaces.map(([g, ls]) => `<div class="nav-grupo">${g}</div>` + ls.map(([r, t, i]) =>
             `<a href="#/${r}" data-r="${r}" data-tour="nav-${r}">${B.ico(i)}<span>${t}</span>${r === "celular" ? '<span class="contador oculto" id="cntCel"></span>' : ""}${r === "monitoreo" ? '<span class="contador oculto" id="cntMon"></span>' : ""}${r === "tarjetas" ? '<span class="contador oculto" id="cntTarj"></span>' : ""}${r === "procedimientos" ? '<span class="contador oculto" id="cntProc"></span>' : ""}${r === "pendientes" ? '<span class="contador oculto" id="cntPend"></span>' : ""}</a>`).join("")).join("")}</nav>
-          <div class="lateral-pie">${sup ? (u.admin ? "Administrador" : "Supervisor") : u.esp ? "Técnico especializado" : "Técnico"} · ${U.esc(u.ini)}<br>${B.modoMovil ? "Datos guardados en este celular" : "Datos guardados en la PC servidor"} · v${U.esc((this.info && this.info.version) || "4.25.1")}</div>
+          <div class="lateral-pie">${sup ? (u.admin ? "Administrador" : "Supervisor") : u.esp ? "Técnico especializado" : "Técnico"} · ${U.esc(u.ini)}<br>${B.modoMovil ? "Datos guardados en este celular" : "Datos guardados en la PC servidor"} · v${U.esc((this.info && this.info.version) || "4.25.2")}</div>
         </aside>
         <div class="principal">
           <header class="barra">
