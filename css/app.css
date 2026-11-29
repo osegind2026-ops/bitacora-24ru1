@@ -92,6 +92,8 @@ textarea.inp { resize: vertical; min-height: 72px; line-height: 1.45; }
 .lateral { width: var(--lateral); background: #fff; border-right: 1px solid var(--borde); position: fixed; inset: 0 auto 0 0; display: flex; flex-direction: column; z-index: 20; transition: transform .25s; }
 .marca { padding: 18px 18px 14px; border-bottom: 1px solid var(--borde); display: flex; align-items: center; gap: 11px; }
 .marca-logo { width: 40px; height: 40px; border-radius: 11px; background: linear-gradient(135deg, var(--guinda), var(--guinda-2)); color: #fff; display: grid; place-items: center; font-weight: 700; font-size: 12px; letter-spacing: .02em; }
+.marca-logo.img { width: auto; max-width: 110px; min-width: 40px; padding: 3px 5px; background: #fff; border: 1px solid var(--borde); }
+.marca-logo.img img { height: 32px; width: auto; max-width: 100%; display: block; object-fit: contain; }
 .marca b { display: block; font-size: 14px; color: var(--guinda); }
 .marca span { font-size: 11.5px; color: var(--texto-3); }
 .nav { flex: 1; overflow-y: auto; padding: 10px 10px 16px; }

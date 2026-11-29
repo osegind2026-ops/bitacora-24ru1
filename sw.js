@@ -1,6 +1,6 @@
-// Bitacora 24RU1 para celular (version 4.23). La aplicacion se sirve desde la copia guardada en el telefono.
-const CACHE = "b24-4.23-202611280024";
-const ESENCIAL = ["./", "css/app.css?v=202611280024", "js/bitacora.js?v=202611280024", "fonts/montserrat-latin-400-normal.woff2", "fonts/montserrat-latin-500-normal.woff2", "fonts/montserrat-latin-600-normal.woff2", "fonts/montserrat-latin-700-normal.woff2", "img/bitacora.ico", "img/icono-192.png", "img/membrete.png", "manifest.webmanifest"];
+// Bitacora 24RU1 para celular (version 4.24). La aplicacion se sirve desde la copia guardada en el telefono.
+const CACHE = "b24-4.24-202611282257";
+const ESENCIAL = ["./", "css/app.css?v=202611282257", "js/bitacora.js?v=202611282257", "fonts/montserrat-latin-400-normal.woff2", "fonts/montserrat-latin-500-normal.woff2", "fonts/montserrat-latin-600-normal.woff2", "fonts/montserrat-latin-700-normal.woff2", "img/bitacora.ico", "img/icono-192.png", "img/logo.png", "img/membrete.png", "img/membrete_normal.png", "manifest.webmanifest"];
 const RESTO = ["ayuda/Guia_Rapida_Tecnicos.pdf", "img/e1_interior.jpg", "img/e1_portada.jpg", "img/hojaCfe.png", "img/hojaEscudo.png", "img/hojaPlanta.png", "img/ico1.png", "img/ico2.png", "img/ico3.png", "img/icono-512.png", "img/icono-adaptable-512.png", "img/icono-apple-180.png", "img/ofDer.png", "img/ofIzq.png", "img/ofPie.png", "img/pie.png"];
 self.addEventListener("install", e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(ESENCIAL)).then(() => self.skipWaiting())));
 self.addEventListener("activate", e => e.waitUntil(

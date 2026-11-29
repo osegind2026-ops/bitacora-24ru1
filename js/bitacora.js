@@ -7,13 +7,21 @@ window.B24_MOVIL = true;
 const B = window.B = { estado: null, usuario: null, token: null };
 /* Membrete y pie: los originales vienen en app/img; el supervisor puede reemplazarlos desde
    Configuracion (se guardan con los datos en imagenes.json y se usan en el sitio y los reportes). */
-B.imgs = { membrete: "", pie: "", ofIzq: "", ofDer: "", ofPie: "", ver: null, aspM: 192 / 1600, aspP: 258 / 2260 };
-B.imgUrl = tipo => B.imgs[tipo] || new URL("img/" + tipo + ".png", location.href).href;
+B.imgs = { membrete: "", pie: "", ofIzq: "", ofDer: "", ofPie: "", logo: "", ver: null, aspM: 192 / 1600, aspP: 258 / 2260 };
+/* Nombre y logo de la app (Configuracion): marca corta, titulo, logo o solo texto, y membrete de operacion normal (U1 · U2).
+   Se recuerda en este equipo para la pantalla de acceso (antes de cargar la configuracion). No guarda datos personales. */
+B.marca = function () {
+  let c = B.estado && B.estado.config;
+  if (c) { try { localStorage.setItem("b24_marca", JSON.stringify({ appMarca: c.appMarca || "", appTitulo: c.appTitulo || "", appLogo: c.appLogo || "", membreteNormal: c.membreteNormal || "" })); } catch (e) { } }
+  else { try { c = JSON.parse(localStorage.getItem("b24_marca") || "{}") || {}; } catch (e) { c = {}; } }
+  return { marca: String(c.appMarca || "").trim() || "U1·U2", titulo: String(c.appTitulo || "").trim() || "Bitácora S.I.", logo: c.appLogo !== "texto", memNormal: c.membreteNormal === "si" };
+};
+B.imgUrl = tipo => B.imgs[tipo] || new URL("img/" + (tipo === "membrete" && B.marca().memNormal ? "membrete_normal" : tipo) + ".png", location.href).href;
 B.cargarImagenes = async function (ver) {
   if (ver !== undefined && ver === B.imgs.ver) return;
   try {
     const r = B.modoLocal ? await B.local.llamar("imagenes") : await (await fetch("api/imagenes")).json();
-    for (const k of ["membrete", "pie", "ofIzq", "ofDer", "ofPie"]) B.imgs[k] = r[k] || "";
+    for (const k of ["membrete", "pie", "ofIzq", "ofDer", "ofPie", "logo"]) B.imgs[k] = r[k] || "";
     B.imgs.ver = r.ver || "";
   } catch (e) { }
   const prop = async url => { try { const i = new Image(); i.src = url; await Promise.race([i.decode(), new Promise(r => setTimeout(r, 2500))]); return i.naturalWidth ? i.naturalHeight / i.naturalWidth : null; } catch (e) { return null; } };
@@ -846,9 +854,9 @@ B.local = {
   /* ---------------------------------------------------------- API equivalente al servidor */
   async llamar(ruta, b) {
     b = b || {};
-    if (ruta === "info") return { ok: true, proyecto: "24RU1", version: "4.23", enRed: false, urls: [], demo: this.sub === "datos_demo", local: true };
+    if (ruta === "info") return { ok: true, proyecto: "24RU1", version: "4.24", enRed: false, urls: [], demo: this.sub === "datos_demo", local: true };
     if (ruta === "login") return this.login(b);
-    if (ruta === "imagenes") { const im = (await this.leer("imagenes")) || {}; return { ok: true, membrete: im.membrete || "", pie: im.pie || "", ofIzq: im.ofIzq || "", ofDer: im.ofDer || "", ofPie: im.ofPie || "", ver: im.ver || "" }; }
+    if (ruta === "imagenes") { const im = (await this.leer("imagenes")) || {}; return { ok: true, membrete: im.membrete || "", pie: im.pie || "", ofIzq: im.ofIzq || "", ofDer: im.ofDer || "", ofPie: im.ofPie || "", logo: im.logo || "", ver: im.ver || "" }; }
     if (!this.sesion) this.sesion = this.leeSesion();
     const s = this.sesion;
     if (!s) { B.app && B.app.sesionExpirada(); throw new Error("La sesión expiró. Vuelve a iniciar sesión."); }
@@ -1779,7 +1787,7 @@ B.local = {
       }
       case "imagenes.guardar": {
         soloSup();
-        if (!["membrete", "pie", "ofIzq", "ofDer", "ofPie"].includes(d.tipo)) throw new Error("Tipo de imagen no válido.");
+        if (!["membrete", "pie", "ofIzq", "ofDer", "ofPie", "logo"].includes(d.tipo)) throw new Error("Tipo de imagen no válido.");
         const dato = String(d.dato || "");
         if (dato && (!dato.startsWith("data:image/") || dato.length > 6000000)) throw new Error("La imagen no es válida o es demasiado grande (máx. 4 MB).");
         const im = (await this.leer("imagenes")) || {};
@@ -4467,9 +4475,9 @@ V.config = {
     for (const [k, d] of [["ofLinea1", ofc.linea1], ["ofLinea2", ofc.linea2], ["ofLinea3", ofc.linea3], ["ofDepto", ofc.depto], ["ofVoboNombre", ofc.voboNombre],
       ["ofVoboCargo", ofc.voboCargo], ["ofAutNombre", ofc.autNombre], ["ofAutCargo", ofc.autCargo], ["ofNota", ofc.nota], ["ecDiasSinMon", 1], ["ecElevU1", B.dom.ELEV_POZO], ["ecElevU2", B.dom.ELEV_POZO]]) if (cf[k] == null) cf[k] = d;
     if (cf.heJust == null || cf.heJust === "") cf.heJust = B.dom.heJust();
-    const IMGS = { membrete: "Membrete (encabezado)", pie: "Pie de página", ofIzq: "Logos izquierda", ofDer: "Imagen derecha", ofPie: "Pie de página del oficio" };
+    const IMGS = { membrete: "Membrete (encabezado)", pie: "Pie de página", ofIzq: "Logos izquierda", ofDer: "Imagen derecha", ofPie: "Pie de página del oficio", logo: "Logo de la app (menú lateral)" };
     const tarjetaImg = t => `<div class="campo"><label>${IMGS[t]}${B.imgs[t] ? ' <span class="badge g">Personalizado</span>' : ' <span class="badge n">Original</span>'}</label>
-            <div style="border:1px solid var(--borde);border-radius:10px;padding:10px;background:#fff;text-align:center"><img src="${B.imgUrl(t)}" alt="${t}" style="${t === "ofDer" ? "height:70px" : t === "ofIzq" ? "height:46px;max-width:100%" : "width:100%"};display:inline-block"></div>
+            <div style="border:1px solid var(--borde);border-radius:10px;padding:10px;background:#fff;text-align:center"><img src="${B.imgUrl(t)}" alt="${t}" style="${t === "ofDer" || t === "logo" ? "height:70px;max-width:100%" : t === "ofIzq" ? "height:46px;max-width:100%" : "width:100%"};display:inline-block"></div>
             <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap"><label class="btn sec chico" style="cursor:pointer">${B.ico("subir")} Cambiar…<input type="file" accept="image/png,image/jpeg" data-img="${t}" hidden></label>
             ${B.imgs[t] ? `<button class="btn fantasma chico" data-orig="${t}">Restaurar original</button>` : ""}</div></div>`;
     const campo = (k, e, tipo, ayuda) => `<div class="campo"><label>${e}</label><input class="inp" data-k="${k}" type="${tipo || "text"}" value="${U.esc(cf[k] ?? "")}" ${tipo === "number" ? 'step="any"' : ""}>${ayuda ? `<span class="ayuda">${ayuda}</span>` : ""}</div>`;
@@ -4498,6 +4506,12 @@ V.config = {
         <div class="campo"><label>Imagen de pie de página del oficio</label><select class="inp" data-k="ofPie"><option value="">Mostrar la imagen de pie de página</option><option value="no" ${cf.ofPie === "no" ? "selected" : ""}>Sin imagen de pie (solo las notas)</option></select></div>
         <div style="display:flex;justify-content:flex-end"><button class="btn verde" id="gCfg">${B.ico("ok")} Guardar configuración</button></div></div>
       <div class="c5">
+        <div class="tarjeta">${cab("estrella", "a", "Nombre y logo de la app", "Para operación normal o para cada recarga (ej. 21RU2). Se ve en el menú, la pestaña del navegador, la pantalla de acceso y el celular. Se aplica al tocar «Guardar configuración».")}
+          <div class="grid2">${campo("appMarca", "Nombre corto (recuadro del menú)", "text", "Vacío = U1·U2. Ej. 21RU2")}${campo("appTitulo", "Nombre de la app", "text", "Vacío = Bitácora S.I.")}</div>
+          <div class="campo"><label>En el menú mostrar</label><select class="inp" data-k="appLogo"><option value="">El logo (imagen de abajo)</option><option value="texto" ${cf.appLogo === "texto" ? "selected" : ""}>Solo el nombre corto, sin imagen</option></select></div>
+          ${tarjetaImg("logo")}
+          <div class="campo"><label>Membrete de los reportes y la pantalla de acceso</label><select class="inp" data-k="membreteNormal"><option value="">Original incluido (recarga 24RU1)</option><option value="si" ${cf.membreteNormal === "si" ? "selected" : ""}>Operación normal (logos U1 · U2)</option></select>
+            <span class="ayuda">Si subes un membrete personalizado (tarjeta de abajo), ese tiene prioridad. Para la siguiente recarga puedes subir su membrete con los logos oficiales.</span></div></div>
         <div class="tarjeta" data-tour="cfg-membrete">${cab("doc", "g", "Membrete y pie de página", "Se usan en la pantalla de acceso y en todos los reportes y PDF.")}
           ${["membrete", "pie"].map(tarjetaImg).join("")}
           <p class="peque muted">Usa una imagen horizontal (PNG o JPG, fondo blanco). Membrete recomendado ~1600×190 px; pie ~2260×260 px. Los reportes se ajustan a la proporción de la imagen.</p></div>
@@ -5237,13 +5251,17 @@ B.hoja = {
     const u = [...new Set(l)];
     return u.length ? D.ordenados(u).join(" / ") : U.ini(B.usuario.ini);
   },
+  // Nivel de riesgo programado (P) y actual (A) de cada unidad: color y nombre en la hoja
+  RIESGO: { verde: ["Verde", "#00B050", "#fff"], amarillo: ["Amarillo", "#FFFF00", "#000"], naranja: ["Naranja", "#FFC000", "#000"], rojo: ["Rojo", "#FF0000", "#fff"] },
+  // PETAR activos (los desactivados se conservan en la captura pero no salen en la hoja); los de antes de la v4.24 no tienen «on»
+  petarOn(p) { return p && p.on !== false; },
   nueva(f, t) {
     const td = B.dom.turnoDatos(f, t) || {}, u = (etq) => ({ etq, dias: "", modo: "", pot: "", x1: "", x2: "", x3: "", y2: "", y3: "" });
     return {
       fechaHoja: this.fechaHoja(f, t), ...this.FIJOS, msgSeg: "", refDH: "", refDia: "",
       isa: { n: "", d: "" }, cisa: { n: "", d: "" }, sif: { n: "", d: "" },
       u1: u("Días de Recarga"), u2: { ...u("Días continuos en línea"), x1: "H2: ", x2: "IQ: ", x3: "TV: " },
-      petar: [1, 2, 3, 4].map(() => ({ t: "PETAR ", l1: "", l2: "Dosis del día: ", l3: "Dosis de ayer: ", z: "" })),
+      petar: [1, 2, 3, 4].map(() => ({ t: "PETAR ", l1: "", l2: "Dosis del día: ", l3: "Dosis de ayer: ", z: "", on: true })),
       agenda: ["19:00 hrs Reunión Inicio de Turno (CECOR Sala 1)", "20:00 hrs Reunión de ALINEAMIENTO OPERATIVO", "20:10 hrs Reunión con personal técnico SGIND Y PCI", "05:30 hrs Reunión Cierre de Turno (CECOR Sala 1)"],
       sup: this.sups(f, t), supAuto: true, vac: "", sitio: this.inis(f, t, [1, 2, 5]), incap: "N/A", comis: "N/A", espec: this.inis(f, t, [3]), sinmov: "N/A", persAuto: true,
       extraU1: [], extraU2: [], inop1: [], inop2: []
@@ -5327,7 +5345,9 @@ B.hoja = {
     const img = n => new URL("img/" + n + ".png", location.href).href;
     const rojo = x => `<span class="r">${e(x)}</span>`;
     const ind = (et, quien, sig, o) => `<tr><td class="sb"><b>DÍAS SIN ACCIDENTES INDICADOR</b> (${quien})</td><td class="sb"><b>${sig}: ${e(o.n)}</b>${o.d ? " (" + e(o.d) + ")" : ""}</td></tr>`;
-    const uni = (u) => `<table class="in"><tr><td class="et">${e(u.etq)}:</td><td class="c b">${e(u.dias)}</td><td class="c b mini">${e(u.x1)}</td><td class="c b mini g">P</td><td class="c b mini g">A</td></tr>
+    const rie = (l, v) => { const r = this.RIESGO[v]; return r ? `<td class="c b mini" style="background:${r[1]};color:${r[2]}">${l}: ${r[0]}</td>` : `<td class="c b mini g">${l}</td>`; };
+    const pet = (h.petar || []).filter(p => this.petarOn(p)), anP = pet.length ? (100 / pet.length).toFixed(2) + "%" : "100%";
+    const uni = (u) => `<table class="in"><tr><td class="et">${e(u.etq)}:</td><td class="c b">${e(u.dias)}</td><td class="c b mini">${e(u.x1)}</td>${rie("P", u.rp)}${rie("A", u.ra)}</tr>
       <tr><td class="et">Modo de Operación COA:</td><td class="c b">${e(u.modo)}</td><td class="c b mini">${e(u.x2)}</td><td class="c b mini" colspan="2">${e(u.y2)}</td></tr>
       <tr><td class="et">Potencia Eléctrica:</td><td class="c">${e(u.pot)}</td><td class="c b mini">${e(u.x3)}</td><td class="c b mini" colspan="2">${e(u.y3)}</td></tr></table>`;
     const izq = [...(h.agenda || []).filter(x => String(x).trim()),
@@ -5351,7 +5371,7 @@ B.hoja = {
     .fe td { border-left: 0; border-right: 0; font-size: 10.5pt; font-weight: 700; } .just { text-align: justify; }
     .sb { border: 0; padding: 0 4px; font-size: 8pt; } table.sinb, table.sinb td { border: 0; }
     table.in td, table.in th { font-size: 8pt; } table.in { border: 0; } .et { font-weight: 700; font-size: 9pt; } .mini { font-size: 7.5pt; width: 14%; white-space: nowrap; }
-    .dosis td { text-align: center; font-size: 7.6pt; line-height: 1.35; width: 25%; } .dosis .z td { font-weight: 700; font-size: 7pt; }
+    .dosis { table-layout: fixed; } .dosis td { text-align: center; font-size: 7.6pt; line-height: 1.35; width: ${anP}; overflow-wrap: anywhere; } .dosis .z td { font-weight: 700; font-size: 7pt; }
     .tres > tbody > tr > td, .dos > tbody > tr > td { padding: 0; vertical-align: top; border-top: 0; }
     .num { width: 0.26in; text-align: center; font-weight: 700; font-size: 6.5pt; } .agenda td { height: 0.27in; font-size: 8pt; }
     .act { border-bottom: 1px solid #000; padding: 4px 5px; font-size: 7.8pt; line-height: 1.25; min-height: 0.22in; } .act:last-child { border-bottom: 0; }
@@ -5369,9 +5389,9 @@ B.hoja = {
       <table><tr><td style="width:50%"><b>REFORZAMIENTO D.H. :</b> ${e(h.refDH)}</td><td><b>REFORZAMIENTO DEL DÍA:</b> ${e(h.refDia)}</td></tr></table>
       <table><tr><td style="padding:2px 0"><table class="sinb">${ind("", "personal permanente y temporal", "ISA", h.isa)}${ind("", "personal C-42 y compañía", "CISA", h.cisa)}${ind("", "todo el personal de la GCN", "SIF", h.sif)}</table></td></tr></table>
       <table class="dos"><tr><th class="sec" style="width:50%">UNIDAD 1</th><th class="sec">UNIDAD 2</th></tr><tr><td>${uni(h.u1)}</td><td>${uni(h.u2)}</td></tr></table>
-      <table><tr><td class="sec">DOSIS RADIOLÓGICA</td></tr></table>
-      <table class="dosis"><tr>${(h.petar || []).map(p => `<td><b>${e(p.t)}</b><br><i>${e(p.l1)}</i><br>${e(p.l2)}<br>${e(p.l3)}</td>`).join("")}</tr>
-        <tr class="z">${(h.petar || []).map(p => `<td>${e(p.z) || "&nbsp;"}</td>`).join("")}</tr></table>
+      ${pet.length ? `<table><tr><td class="sec">DOSIS RADIOLÓGICA</td></tr></table>
+      <table class="dosis"><tr>${pet.map(p => `<td><b>${e(p.t)}</b><br><i>${e(p.l1)}</i><br>${e(p.l2)}<br>${e(p.l3)}</td>`).join("")}</tr>
+        <tr class="z">${pet.map(p => `<td>${e(p.z) || "&nbsp;"}</td>`).join("")}</tr></table>` : ""}
       <table class="tres"><tr><th class="sec" style="width:43.5%">ACTIVIDADES PENDIENTES DE<br>ATENDER Y RECURSO</th><th class="sec" style="width:30.5%">ACTIVIDADES EN<br>UNIDAD 1</th><th class="sec">ACTIVIDADES EN<br>UNIDAD 2</th></tr>
         <tr><td><table class="in agenda">${izq.map((x, i) => `<tr><td class="num g">${i + 1}</td><td>${fila(x)}</td></tr>`).join("")}</table></td>
           <td>${col("U1", h.extraU1)}</td><td>${col("U2", h.extraU2)}</td></tr></table>
@@ -5422,7 +5442,8 @@ V.hoja = {
     if (h.supAuto) h.sup = H.sups(f, t);
     const inp = (ruta, et, o = {}) => `<div class="campo" style="${o.st || ""}"><label>${et}</label><input class="inp ${o.cl || ""}" data-h="${ruta}" type="${o.tipo || "text"}" value="${e(ruta.split(".").reduce((x, p) => (x == null ? "" : x[p]), h) ?? "")}" placeholder="${e(o.ph || "")}"></div>`;
     const area = (ruta, et) => `<div class="campo"><label>${et}</label><textarea class="inp" rows="2" data-h="${ruta}">${e(h[ruta] || "")}</textarea></div>`;
-    const unidad = (u, n) => `<div class="hoja-sec">Unidad ${n}</div><div class="grid4">${inp(u + ".etq", "Etiqueta de días")}${inp(u + ".dias", "Días (avanza solo)")}${inp(u + ".modo", "Modo de operación COA")}${inp(u + ".pot", "Potencia eléctrica", { ph: "100% 762 MWe" })}
+    const selR = (ruta, et) => { const v = ruta.split(".").reduce((x, p) => (x == null ? "" : x[p]), h) || ""; return `<div class="campo"><label>${et}</label><select class="inp" data-h="${ruta}"><option value="">Sin nivel (gris)</option>${Object.entries(H.RIESGO).map(([k, r]) => `<option value="${k}"${v === k ? " selected" : ""}>${r[0]}</option>`).join("")}</select></div>`; };
+    const unidad = (u, n) => `<div class="hoja-sec">Unidad ${n}</div><div class="grid4">${selR(u + ".rp", "Nivel de riesgo programado (P)")}${selR(u + ".ra", "Nivel de riesgo actual (A)")}<div></div><div></div>${inp(u + ".etq", "Etiqueta de días")}${inp(u + ".dias", "Días (avanza solo)")}${inp(u + ".modo", "Modo de operación COA")}${inp(u + ".pot", "Potencia eléctrica", { ph: "100% 762 MWe" })}
       ${inp(u + ".x1", "Dato 1", { ph: "H2: 8.2" })}${inp(u + ".x2", "Dato 2", { ph: "IQ: 1.1" })}${inp(u + ".y2", "Valor 2", { ph: "30.10°C" })}<div></div>${inp(u + ".x3", "Dato 3", { ph: "TV: 60°C" })}${inp(u + ".y3", "Valor 3", { ph: "33.0%" })}</div>`;
     const lista = (ruta, ph) => `<div class="hoja-lista">${(h[ruta] || []).map((x, i) => `<div class="fila-h"><input class="inp" data-h="${ruta}.${i}" value="${e(x)}" placeholder="${e(ph)}" style="flex:1"><button class="btn fantasma btn-icono" data-del="${ruta}.${i}" title="Quitar">${B.ico("basura")}</button></div>`).join("")}</div>
       <button class="btn sec chico" data-add="${ruta}">${B.ico("mas")} Agregar renglón</button>`;
@@ -5437,8 +5458,9 @@ V.hoja = {
         <div class="grid4">${inp("isa.n", "ISA · días")}${inp("isa.d", "ISA · último evento", { st: "grid-column:span 3", ph: "Herida durante corte de tubería" })}
           ${inp("cisa.n", "CISA · días")}${inp("cisa.d", "CISA · último evento", { st: "grid-column:span 3" })}${inp("sif.n", "SIF · días")}${inp("sif.d", "SIF · último evento", { st: "grid-column:span 3" })}</div>
         ${unidad("u1", 1)}${unidad("u2", 2)}
-        <div class="hoja-sec">Dosis radiológica (PETAR)</div>
-        <div class="grid4">${(h.petar || []).map((p, i) => `<div>${inp("petar." + i + ".t", "PETAR " + (i + 1), { ph: "PETAR 26-1R1014 (mR)" })}${inp("petar." + i + ".l1", "Acumulado", { ph: "0 de 14 sem" })}${inp("petar." + i + ".l2", "Dosis del día")}${inp("petar." + i + ".l3", "Dosis de ayer")}${inp("petar." + i + ".z", "Zona", { ph: "RX, TB Y RW (24RU1)" })}</div>`).join("")}</div>
+        <div class="hoja-sec">Dosis radiológica (PETAR) · en la hoja salen solo los activos (${(h.petar || []).filter(H.petarOn).length} de ${(h.petar || []).length}), repartidos en el ancho</div>
+        <div class="grid4">${(h.petar || []).map((p, i) => `<div class="hoja-petar${H.petarOn(p) ? "" : " inactivo"}" style="${H.petarOn(p) ? "" : "opacity:.55"}"><div style="display:flex;align-items:center;gap:6px;margin-bottom:4px"><label class="peque" style="display:flex;align-items:center;gap:5px;cursor:pointer;flex:1"><input type="checkbox" data-pon="${i}"${H.petarOn(p) ? " checked" : ""}> <b>${H.petarOn(p) ? "Activo" : "Inactivo"}</b></label><button class="btn fantasma btn-icono" data-pdel="${i}" title="Eliminar este PETAR">${B.ico("basura")}</button></div>${inp("petar." + i + ".t", "PETAR " + (i + 1), { ph: "PETAR 26-1R1014 (mR)" })}${inp("petar." + i + ".l1", "Acumulado", { ph: "0 de 14 sem" })}${inp("petar." + i + ".l2", "Dosis del día")}${inp("petar." + i + ".l3", "Dosis de ayer")}${inp("petar." + i + ".z", "Zona", { ph: "RX, TB Y RW" })}</div>`).join("")}</div>
+        <button class="btn sec chico" id="hjPetAdd" style="margin-top:8px">${B.ico("mas")} Agregar PETAR</button>
       </div>
       <div class="cuadricula">
         <div class="tarjeta c6">${cab("calendario", "a", "Reuniones y recurso", "Columna «Actividades pendientes de atender y recurso». Las iniciales del personal se colocan según los marcados presentes en el turno; los <b>supervisores</b> (quien elaboró, quien revisó y los marcados presentes) van en «Supervisor». Puedes modificarlas o corregirlas a mano directamente en los campos.",
@@ -5479,6 +5501,13 @@ V.hoja = {
     const rer = foco => { const y = window.scrollY; B.app.render(); window.scrollTo(0, y); if (foco) { const l = document.querySelectorAll(`[data-h^="${foco}."]`), i = l[l.length - 1]; if (i) i.focus({ preventScroll: true }); } };
     c.querySelectorAll("[data-h]").forEach(i => i.addEventListener("input", () => { poner(i.dataset.h, i.value); if (i.dataset.h === "sitio" || i.dataset.h === "espec") h.persAuto = false; if (i.dataset.h === "sup") h.supAuto = false; cambio(); }));
     c.querySelectorAll("[data-add]").forEach(b => b.onclick = () => { (h[b.dataset.add] = h[b.dataset.add] || []).push(b.dataset.obj ? { c: "", i: "", v: "" } : ""); rer(b.dataset.add); });
+    c.querySelectorAll("[data-pon]").forEach(x => x.onchange = () => { h.petar[+x.dataset.pon].on = x.checked; rer(); });
+    c.querySelector("#hjPetAdd").onclick = () => { (h.petar = h.petar || []).push({ t: "PETAR ", l1: "", l2: "Dosis del día: ", l3: "Dosis de ayer: ", z: "", on: true }); rer("petar." + (h.petar.length - 1)); };
+    c.querySelectorAll("[data-pdel]").forEach(b => b.onclick = async () => {
+      const i = +b.dataset.pdel, p = h.petar[i];
+      if (!(await ui.confirmar(`Se quitará de la hoja y de la captura:<br><b>${e(p.t || "PETAR " + (i + 1))}</b> ${e(p.z || "")}<br><span class="muted">Si solo dejará de usarse un tiempo, mejor desmárcalo como «Activo». El cambio queda al tocar Guardar.</span>`, "Eliminar PETAR", "Eliminar", true))) return;
+      h.petar.splice(i, 1); rer();
+    });
     c.querySelectorAll("[data-del]").forEach(b => b.onclick = () => { const [r, i] = b.dataset.del.split("."); h[r].splice(+i, 1); rer(); });
     ui.activarSeg(c, async (s, v) => {
       const id = +String(s.dataset.seg).slice(1); if (!id) return;
@@ -11377,7 +11406,7 @@ B.vistas = B.vistas || {};
 B.app = {
   trabajo: null,
   ruta: "inicio",
-  info: {}, VERSION: "4.23", servidorViejo: false,
+  info: {}, VERSION: "4.24", servidorViejo: false,
 
   async iniciar() {
     if (B.modoLocal) return this.iniciarLocal();
@@ -11399,7 +11428,7 @@ B.app = {
     if (B.modoMovil) return this.iniciarMovil();
     const fav = document.getElementById("favicon"); if (fav) fav.href = "img/bitacora_planb.ico";
     if (!B.local.soportado()) {
-      document.getElementById("raiz").innerHTML = `<div class="login"><div class="login-membrete"><img src="img/membrete.png" alt=""></div>
+      document.getElementById("raiz").innerHTML = `<div class="login"><div class="login-membrete"><img src="${B.imgUrl("membrete")}" alt=""></div>
         <div class="login-caja"><h1>Abre con Microsoft Edge</h1><p>Este modo sin servidor necesita <b>Microsoft Edge</b> o <b>Google Chrome</b>.
         Cierra esta ventana y en el archivo usa: clic derecho → <b>Abrir con</b> → <b>Microsoft Edge</b>.</p></div></div>`;
       return;
@@ -11420,7 +11449,7 @@ B.app = {
   pantallaMovilInicio(msg) {
     document.getElementById("raiz").innerHTML = `
       <div class="login">
-        <div class="login-membrete"><img src="img/membrete.png" alt=""></div>
+        <div class="login-membrete"><img src="${B.imgUrl("membrete")}" alt=""></div>
         <div class="login-caja">
           <h1>Bitácora de Seguridad Industrial <span class="chip-demo" style="background:var(--azul)">CELULAR</span></h1>
           <p>Para empezar, carga el <b>paquete de datos</b> que el supervisor manda al grupo de WhatsApp (archivo «Bitacora24RU1 PAQUETE celulares …»).</p>
@@ -11440,7 +11469,7 @@ B.app = {
   pantallaConectar(h, msg) {
     document.getElementById("raiz").innerHTML = `
       <div class="login">
-        <div class="login-membrete"><img src="img/membrete.png" alt="Gobierno de México · CFE · 24RU1"></div>
+        <div class="login-membrete"><img src="${B.imgUrl("membrete")}" alt="Membrete"></div>
         <div class="login-caja">
           <h1>Bitácora de Seguridad Industrial <span class="chip-demo" style="background:var(--azul)">SIN SERVIDOR</span></h1>
           <p>Los datos se guardan en la carpeta <b>Bitacora24RU1</b> de esta PC. Al abrir, el navegador te pedirá permiso para
@@ -11558,13 +11587,14 @@ B.app = {
     // cada quien ve solo las secciones que su rol (o su excepcion personal) tiene permitidas
     for (const g of enlaces) g[1] = g[1].filter(l => B.dom.puedeVer(l[0]));
     for (let i = enlaces.length - 1; i >= 0; i--) if (!enlaces[i][1].length) enlaces.splice(i, 1);
+    const MC = B.marca(); document.title = MC.titulo + " · " + MC.marca + " · Seguridad Industrial";
     document.getElementById("raiz").innerHTML = `
       <div class="app">
         <aside class="lateral" data-tour="menu">
-          <div class="marca"><div class="marca-logo">24RU1</div><div><b>Bitácora S.I.</b><span>${U.esc(B.t.periodo())}${B.estado.servidor.demo ? " · DEMO" : ""}</span></div></div>
+          <div class="marca">${MC.logo ? `<div class="marca-logo img" title="${U.esc(MC.marca)}"><img src="${B.imgUrl("logo")}" alt="${U.esc(MC.marca)}"></div>` : `<div class="marca-logo">${U.esc(MC.marca)}</div>`}<div><b>${U.esc(MC.titulo)}</b><span>${U.esc(B.t.periodo())}${B.estado.servidor.demo ? " · DEMO" : ""}</span></div></div>
           <nav class="nav">${enlaces.map(([g, ls]) => `<div class="nav-grupo">${g}</div>` + ls.map(([r, t, i]) =>
             `<a href="#/${r}" data-r="${r}" data-tour="nav-${r}">${B.ico(i)}<span>${t}</span>${r === "celular" ? '<span class="contador oculto" id="cntCel"></span>' : ""}${r === "monitoreo" ? '<span class="contador oculto" id="cntMon"></span>' : ""}${r === "tarjetas" ? '<span class="contador oculto" id="cntTarj"></span>' : ""}${r === "procedimientos" ? '<span class="contador oculto" id="cntProc"></span>' : ""}${r === "pendientes" ? '<span class="contador oculto" id="cntPend"></span>' : ""}</a>`).join("")).join("")}</nav>
-          <div class="lateral-pie">${sup ? (u.admin ? "Administrador" : "Supervisor") : u.esp ? "Técnico especializado" : "Técnico"} · ${U.esc(u.ini)}<br>${B.modoMovil ? "Datos guardados en este celular" : "Datos guardados en la PC servidor"} · v${U.esc((this.info && this.info.version) || "4.23")}</div>
+          <div class="lateral-pie">${sup ? (u.admin ? "Administrador" : "Supervisor") : u.esp ? "Técnico especializado" : "Técnico"} · ${U.esc(u.ini)}<br>${B.modoMovil ? "Datos guardados en este celular" : "Datos guardados en la PC servidor"} · v${U.esc((this.info && this.info.version) || "4.24")}</div>
         </aside>
         <div class="principal">
           <header class="barra">
